@@ -121,17 +121,20 @@ def universe():
         try:
             html = requests.get(url, headers=UA, timeout=30).text
             tables = pd.read_html(io.StringIO(html), flavor="lxml")
-            # la tabla de miembros: tiene columna de ticker y de subindustria GICS, y la mayor cantidad de filas
-            cand = [t for t in tables if any(str(c) in ("Symbol", "Ticker") for c in t.columns)
-                    and any("Sub-Industry" in str(c) for c in t.columns)]
+            for t in tables:  # aplanar cabeceras de varios niveles
+                t.columns = [" ".join(map(str, c)) if isinstance(c, tuple) else str(c) for c in t.columns]
+            tick = lambda t: next((c for c in t.columns if "ticker" in c.lower() or "symbol" in c.lower()), None)
+            cand = [t for t in tables if tick(t) is not None and len(t) >= 90]
             if not cand:
-                cand = [t for t in tables if any(str(c) in ("Symbol", "Ticker") for c in t.columns) and len(t) >= 90]
-            t = max(cand, key=len)
-            col = [c for c in t.columns if str(c) in ("Symbol", "Ticker")][0]
-            sub = next((c for c in t.columns if "Sub-Industry" in str(c)), None)
-            sec = next((c for c in t.columns if "Sector" in str(c)), None)
-            out[key] = [{"ticker": str(r[col]).replace(".", "-").strip(), "gics_sector": r[sec] if sec else "—",
-                         "gics_sub": r[sub] if sub else None} for _, r in t.iterrows()]
+                raise ValueError("no se encontró la tabla de miembros: " + "; ".join(",".join(t.columns[:5]) for t in tables[:8]))
+            withsub = [t for t in cand if any("sub-industry" in c.lower() for c in t.columns)]
+            t = max(withsub or cand, key=len)
+            col = tick(t)
+            sub = next((c for c in t.columns if "sub-industry" in c.lower()), None)
+            sec = next((c for c in t.columns if "sector" in c.lower() or "industry" in c.lower()), None)
+            out[key] = [{"ticker": str(r[col]).replace(".", "-").strip(), "gics_sector": str(r[sec]) if sec else "—",
+                         "gics_sub": str(r[sub]) if sub else None} for _, r in t.iterrows()
+                        if isinstance(r[col], str) and 0 < len(r[col].strip()) <= 6]
             log(f"  {key}: {len(out[key])} miembros (Wikipedia)")
         except Exception as e:  # noqa: BLE001
             log(f"  no se pudo leer la lista de {key}:", e)
