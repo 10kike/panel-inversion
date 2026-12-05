@@ -1,0 +1,1 @@
+{"rows":[{"key":"spx","index":"S&P 500","date":"2026-12-04","members":500,"above200":59.8,"above50":64.0,"above_short":63.2,"ma_short":20,"new_highs":28,"new_lows":3,"adv":277,"dec":222,"source":"calculada con los 500 miembros del índice"}],"meta":[{"label":"Fuente","value":"Calculada con los miembros de cada índice (listas de Wikipedia) y precios de Yahoo Finance"}]}
