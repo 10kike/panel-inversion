@@ -121,8 +121,10 @@ def universe():
     cache = os.path.join(CFG, "universe.json")
     out = {}
     sources = [("spx", "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"),
+               ("ndx", "https://en.wikipedia.org/wiki/List_of_NASDAQ-100_companies"),
                ("ndx", "https://en.wikipedia.org/wiki/List_of_Nasdaq-100_companies"),
-               ("ndx", "https://en.wikipedia.org/wiki/Nasdaq-100")]
+               ("ndx", "https://en.wikipedia.org/wiki/Nasdaq-100"),
+               ("ndx", "https://stockanalysis.com/list/nasdaq-100-stocks/")]
     for key, url in sources:
         if key in out:
             continue
@@ -143,7 +145,7 @@ def universe():
             out[key] = [{"ticker": str(r[col]).replace(".", "-").strip(), "gics_sector": str(r[sec]) if sec else "—",
                          "gics_sub": str(r[sub]) if sub else None} for _, r in t.iterrows()
                         if isinstance(r[col], str) and 0 < len(r[col].strip()) <= 6]
-            log(f"  {key}: {len(out[key])} miembros (Wikipedia)")
+            log(f"  {key}: {len(out[key])} miembros ({url.split('/')[2]})")
         except Exception as e:  # noqa: BLE001
             log(f"  no se pudo leer la lista de {key}:", e)
     if "ndx" not in out:  # último recurso: lista oficial de Nasdaq
@@ -155,6 +157,12 @@ def universe():
             log(f"  ndx: {len(out['ndx'])} miembros (nasdaq.com)")
         except Exception as e:  # noqa: BLE001
             log("  tampoco se pudo leer la lista oficial del Nasdaq 100:", e)
+    if "ndx" not in out:  # copia de reserva incluida en el repositorio
+        fb = load_json(os.path.join(CFG, "ndx_members.json"), {}).get("tickers", [])
+        if fb:
+            out["ndx"] = [{"ticker": x, "gics_sector": "—", "gics_sub": None} for x in fb]
+            WARN.append("Miembros del Nasdaq 100: se usó la copia de reserva del repositorio.")
+            log(f"  ndx: {len(fb)} miembros (copia de reserva)")
     if len(out) == 2:
         with open(cache, "w") as f:
             json.dump(out, f, ensure_ascii=False)
