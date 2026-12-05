@@ -120,13 +120,18 @@ def universe():
                      ("ndx", "https://en.wikipedia.org/wiki/Nasdaq-100")]:
         try:
             html = requests.get(url, headers=UA, timeout=30).text
-            tables = pd.read_html(io.StringIO(html), attrs={"id": "constituents"})
-            t = tables[0]
+            tables = pd.read_html(io.StringIO(html), flavor="lxml")
+            # la tabla de miembros: tiene columna de ticker y de subindustria GICS, y la mayor cantidad de filas
+            cand = [t for t in tables if any(str(c) in ("Symbol", "Ticker") for c in t.columns)
+                    and any("Sub-Industry" in str(c) for c in t.columns)]
+            if not cand:
+                cand = [t for t in tables if any(str(c) in ("Symbol", "Ticker") for c in t.columns) and len(t) >= 90]
+            t = max(cand, key=len)
             col = [c for c in t.columns if str(c) in ("Symbol", "Ticker")][0]
-            sub = [c for c in t.columns if "Sub-Industry" in str(c)][0]
-            sec = [c for c in t.columns if "Sector" in str(c)][0]
-            out[key] = [{"ticker": str(r[col]).replace(".", "-").strip(), "gics_sector": r[sec], "gics_sub": r[sub]}
-                        for _, r in t.iterrows()]
+            sub = next((c for c in t.columns if "Sub-Industry" in str(c)), None)
+            sec = next((c for c in t.columns if "Sector" in str(c)), None)
+            out[key] = [{"ticker": str(r[col]).replace(".", "-").strip(), "gics_sector": r[sec] if sec else "—",
+                         "gics_sub": r[sub] if sub else None} for _, r in t.iterrows()]
             log(f"  {key}: {len(out[key])} miembros (Wikipedia)")
         except Exception as e:  # noqa: BLE001
             log(f"  no se pudo leer la lista de {key}:", e)
@@ -276,6 +281,8 @@ def industries(uni, px, as_of):
         r6 = c.iloc[-1] / c.iloc[-127] - 1
         r12 = c.iloc[-1] / c.iloc[-253] - 1
         r3 = c.iloc[-1] / c.iloc[-64] - 1
+        if not m.get("gics_sub"):
+            continue
         g = groups.setdefault(m["gics_sub"], {"sector": m["gics_sector"], "r3": [], "r6": [], "r12": [], "n": 0})
         g["r3"].append(r3); g["r6"].append(r6); g["r12"].append(r12); g["n"] += 1
     out = []
