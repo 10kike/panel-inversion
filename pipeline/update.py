@@ -32,6 +32,10 @@ ETF_NAMES = {"XLK": "Tecnología", "XLF": "Financiero", "XLV": "Salud", "XLE": "
              "XLY": "Consumo discrecional", "XLP": "Consumo básico", "XLU": "Utilities", "XLB": "Materiales",
              "XLRE": "Inmobiliario", "XLC": "Comunicaciones"}
 MES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+try:
+    yf.set_tz_cache_location(os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "yf-cache"))
+except Exception:  # noqa: BLE001
+    pass
 UA = {"User-Agent": "Mozilla/5.0 (panel-inversion; GitHub Actions)"}
 WARN: list[str] = []
 
@@ -116,8 +120,12 @@ def sma(s: pd.Series, n):
 def universe():
     cache = os.path.join(CFG, "universe.json")
     out = {}
-    for key, url in [("spx", "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"),
-                     ("ndx", "https://en.wikipedia.org/wiki/Nasdaq-100")]:
+    sources = [("spx", "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"),
+               ("ndx", "https://en.wikipedia.org/wiki/List_of_Nasdaq-100_companies"),
+               ("ndx", "https://en.wikipedia.org/wiki/Nasdaq-100")]
+    for key, url in sources:
+        if key in out:
+            continue
         try:
             html = requests.get(url, headers=UA, timeout=30).text
             tables = pd.read_html(io.StringIO(html), flavor="lxml")
@@ -138,6 +146,15 @@ def universe():
             log(f"  {key}: {len(out[key])} miembros (Wikipedia)")
         except Exception as e:  # noqa: BLE001
             log(f"  no se pudo leer la lista de {key}:", e)
+    if "ndx" not in out:  # último recurso: lista oficial de Nasdaq
+        try:
+            j = requests.get("https://api.nasdaq.com/api/quote/list-type/nasdaq100",
+                             headers={**UA, "Accept": "application/json"}, timeout=30).json()
+            rows = j["data"]["data"]["rows"]
+            out["ndx"] = [{"ticker": r["symbol"].replace(".", "-").strip(), "gics_sector": "—", "gics_sub": None} for r in rows]
+            log(f"  ndx: {len(out['ndx'])} miembros (nasdaq.com)")
+        except Exception as e:  # noqa: BLE001
+            log("  tampoco se pudo leer la lista oficial del Nasdaq 100:", e)
     if len(out) == 2:
         with open(cache, "w") as f:
             json.dump(out, f, ensure_ascii=False)
