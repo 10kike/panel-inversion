@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel de inversión de KIKE</title>
+<meta name="description" content="Swing trading con CAN SLIM y Minervini: lectura del mercado, amplitud, sectores y candidatos, actualizado cada día.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📈</text></svg>">
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+</head>
+<body>
+
+<div class="kp">
+  <header class="kp-hero" id="cabecera">
+    <h1 class="kp-title">Panel de inversión de KIKE</h1>
+    <p class="kp-sub">Swing trading a corto-medio plazo · CAN SLIM + Minervini (SEPA) · Datos al cierre del <b data-draw="asof">—</b> · se actualiza solo cada día laborable</p>
+  </header>
+
+  <p class="kp-takeaway" id="titular">Mercado <b data-draw="state" data-source="exposicion" data-field="state" data-row="0">—</b>: exposición recomendada <b data-draw="exposure" data-source="exposicion" data-field="exposure" data-row="0">—</b> del capital destinado a swing trading.</p>
+
+  <section id="lectura" class="kp-section">
+    <h2 class="kp-h2">1 · Lectura del mercado</h2>
+    <div class="kp-grid2">
+      <article class="kp-card" id="card-spx">
+        <h3 class="kp-h3">S&amp;P 500</h3>
+        <div class="kp-gauge" data-draw="gauge" data-key="spx" data-source="market"></div>
+        <div class="kp-kpis" data-draw="kpis" data-key="spx" data-source="market"></div>
+        <details class="kp-cdet" id="desglose-spx">
+          <summary>Desglose de la aguja</summary>
+          <div data-draw="gaugeinfo" data-key="spx" data-source="gauge"></div>
+        </details>
+        <h4 class="kp-h4">Días de distribución · últimas 25 sesiones</h4>
+        <div class="kp-strip" data-draw="strip" data-key="S&amp;P 500" data-source="dist_days"></div>
+      </article>
+      <article class="kp-card" id="card-ndx">
+        <h3 class="kp-h3">Nasdaq 100</h3>
+        <div class="kp-gauge" data-draw="gauge" data-key="ndx" data-source="market"></div>
+        <div class="kp-kpis" data-draw="kpis" data-key="ndx" data-source="market"></div>
+        <details class="kp-cdet" id="desglose-ndx">
+          <summary>Desglose de la aguja</summary>
+          <div data-draw="gaugeinfo" data-key="ndx" data-source="gauge"></div>
+        </details>
+        <h4 class="kp-h4">Días de distribución · últimas 25 sesiones</h4>
+        <div class="kp-strip" data-draw="strip" data-key="Nasdaq 100" data-source="dist_days"></div>
+      </article>
+    </div>
+    <p class="kp-legend"><span class="kp-sw kp-sw-dd"></span>Día de distribución <span class="kp-sw kp-sw-pend"></span>Caída pendiente de volumen <span class="kp-sw kp-sw-exp"></span>Distribución caducada (índice +5% desde ese cierre) <span class="kp-sw kp-sw-up"></span>Sesión normal</p>
+
+    <div class="kp-grid2" id="amplitud">
+      <article class="kp-card" id="amplitud-spx">
+        <h3 class="kp-h3">Amplitud del S&amp;P 500</h3>
+        <div class="kp-kpis" data-draw="breadth" data-key="spx" data-source="breadth"></div>
+      </article>
+      <article class="kp-card" id="amplitud-ndx">
+        <h3 class="kp-h3">Amplitud del Nasdaq 100</h3>
+        <div class="kp-kpis" data-draw="breadth" data-key="ndx" data-source="breadth"></div>
+      </article>
+    </div>
+    <p class="kp-note">Cuántos valores acompañan a cada índice. Con más del 60% sobre su media de 200 y más nuevos máximos que mínimos, la subida es sana; por debajo del 40%, la debilidad es general. Cada índice usa su propia amplitud en la aguja.</p>
+
+    <div class="kp-grid2">
+      <article class="kp-card" id="resumen-lectura">
+        <h3 class="kp-h3">Resumen de la lectura</h3>
+        <ul class="kp-reading" data-draw="reading" data-source="market exposicion"></ul>
+      </article>
+      <article class="kp-card" id="agenda">
+        <h3 class="kp-h3">Agenda macro que mueve el mercado</h3>
+        <ul class="kp-agenda" data-draw="agenda" data-source="agenda"></ul>
+        <p class="kp-note">Evita abrir posiciones nuevas justo antes de estos eventos: la volatilidad puede saltar el stop sin que el setup haya fallado.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="indices" class="kp-section">
+    <h2 class="kp-h2">2 · Índices principales (base 100)</h2>
+    <div class="kp-card">
+      <div class="kp-range" role="group" aria-label="Periodo del gráfico">
+        <button type="button" class="kp-btn" data-range="1">1M</button>
+        <button type="button" class="kp-btn" data-range="3">3M</button>
+        <button type="button" class="kp-btn kp-on" data-range="6">6M</button>
+        <button type="button" class="kp-btn" data-range="ytd">YTD</button>
+        <button type="button" class="kp-btn" data-range="12">1A</button>
+        <button type="button" class="kp-btn" data-range="36">3A</button>
+      </div>
+      <div class="kp-chart" id="grafico-indices" data-draw="idxchart" data-source="indices indices_weekly ytd_base"></div>
+      <div class="kp-tablewrap">
+        <table class="kp-table" id="rendimientos" data-source="rend_indices" data-row-key="index">
+          <thead><tr><th data-field="index">Índice</th><th data-field="close">Cierre</th><th data-field="p1m">1 mes</th><th data-field="p3m">3 meses</th><th data-field="ytd">YTD</th><th data-field="y1">1 año</th><th data-field="y3">3 años</th><th data-field="from_high">Desde máximo</th></tr></thead>
+          <tbody data-draw="perf"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="sectores" class="kp-section">
+    <h2 class="kp-h2">3 · Sectores e industrias</h2>
+    <p class="kp-intro">Lideran frente al S&amp;P 500: <b data-draw="sectake" data-source="sectors">—</b>. El sector más débil a 6 meses: <b data-draw="seclag" data-source="sectors">—</b>. CAN SLIM y Minervini buscan a los líderes dentro de los grupos líderes: un candidato en un grupo rezagado pierde convicción.</p>
+    <div class="kp-grid2">
+      <article class="kp-card" id="rotacion">
+        <h3 class="kp-h3">Rotación sectorial</h3>
+        <div class="kp-rot" data-draw="rotation" data-source="sectors"></div>
+        <p class="kp-note">Eje horizontal: cuánto ha batido el sector al S&amp;P 500 en 6 meses. Eje vertical: cuánto lo ha batido en el último mes. Los sectores giran en sentido horario: Mejorando → Liderando → Debilitándose → Rezagado.</p>
+      </article>
+      <article class="kp-card" id="industrias">
+        <h3 class="kp-h3">Ranking de industrias</h3>
+        <div data-draw="industries" data-source="industries candidates"></div>
+        <p class="kp-note">Subindustrias GICS de los miembros del S&amp;P 500 y del Nasdaq 100, ordenadas por fuerza: mediana de sus valores, con 40% del peso en los últimos 3 meses, 30% en 6 meses y 30% en 1 año. Resaltadas, las de tus candidatos.</p>
+      </article>
+    </div>
+    <div class="kp-card">
+      <div class="kp-tablewrap">
+        <table class="kp-table" id="tabla-sectores" data-source="sectors" data-row-key="etf">
+          <thead><tr><th data-field="rank">#</th><th data-field="etf">ETF</th><th data-field="sector" class="kp-left">Sector</th><th data-field="p1m">1 mes</th><th data-field="p3m">3 meses</th><th data-field="p6m">6 meses</th><th data-field="ytd">YTD</th><th data-field="p1y">1 año</th><th data-field="rs_6m">RS 6M</th><th data-field="rs_1m">RS 1M</th><th data-field="quadrant">Cuadrante</th></tr></thead>
+          <tbody data-draw="sectable"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="candidatos" class="kp-section">
+    <h2 class="kp-h2">4 · Candidatos para swing (CAN SLIM + Minervini)</h2>
+    <p class="kp-intro">Universo: lista de seguimiento del panel (inspirada en el IBD 50). Filtro CAN SLIM (beneficios, catalizador, fuerza relativa, volumen y base válida) y después la lupa de Minervini: Trend Template, patrón de contracción de volatilidad (VCP), línea RS y fuerza del grupo. <b data-draw="ncands" data-source="resumen_cands" data-field="total" data-row="0">—</b> candidatos, <b data-draw="nzone" data-source="resumen_cands" data-field="accionables" data-row="0">—</b> en zona de compra o a menos de 5% del pivot.</p>
+    <p class="kp-warn" data-draw="mwarn" hidden>Con el mercado sin tendencia confirmada (la M de CAN SLIM) ninguna convicción pasa de <b>Media</b>: entra con media posición y solo si la ruptura llega con volumen.</p>
+    <form class="kp-calc" id="calculadora">
+      <label>Capital para swing ($) <input id="kp-capital" type="number" min="100" step="100" inputmode="decimal"></label>
+      <label>Riesgo por operación (%) <input id="kp-riesgo" type="number" min="0.1" max="5" step="0.05" inputmode="decimal"></label>
+      <span class="kp-note">Tamaño = capital × riesgo ÷ (pivot − stop). Minervini y O'Neil recomiendan arriesgar 0,5–1,25% por operación y no pasar del 25% del capital en una sola acción. Se guarda solo en este navegador.</span>
+    </form>
+    <div class="kp-cands" data-draw="cands" data-source="candidates precios precios_sem"></div>
+  </section>
+
+  <section id="diario" class="kp-section">
+    <h2 class="kp-h2">5 · Diario de operaciones</h2>
+    <p class="kp-intro">Apunta cada operación para medir tu sistema: % de aciertos, ganancia media frente a pérdida media en múltiplos de R y esperanza por operación. Se guarda solo en tu navegador: nadie más lo ve y no se sube a ningún sitio. <button type="button" class="kp-btn" id="kp-jexport">Descargar CSV</button></p>
+    <div class="kp-kpis" data-draw="jstats" data-source="diario_stats"></div>
+    <form class="kp-jform" id="kp-jform">
+      <label>Fecha <input name="fecha" type="date" required></label>
+      <label>Ticker <input name="ticker" type="text" maxlength="8" required></label>
+      <label>Entrada ($) <input name="entrada" type="number" step="0.01" min="0" required></label>
+      <label>Stop ($) <input name="stop" type="number" step="0.01" min="0" required></label>
+      <label>Salida ($) <input name="salida" type="number" step="0.01" min="0" placeholder="vacío si sigue abierta"></label>
+      <label>Acciones <input name="acciones" type="number" step="1" min="0"></label>
+      <label class="kp-wide">Notas <input name="notas" type="text" maxlength="200" placeholder="setup, motivo de salida…"></label>
+      <button type="submit" class="kp-btn kp-on">Guardar operación</button>
+    </form>
+    <p id="kp-jmsg" class="kp-note" hidden></p>
+    <div class="kp-tablewrap">
+      <table class="kp-table" id="tabla-diario">
+        <thead><tr><th data-field="date" class="kp-left">Fecha</th><th data-field="ticker" class="kp-left">Ticker</th><th data-field="entry">Entrada</th><th data-field="stop">Stop</th><th data-field="exit">Salida</th><th data-field="shares">Acciones</th><th>R</th><th>Resultado</th><th></th></tr></thead>
+        <tbody data-draw="trades"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <details class="kp-details" id="metodo">
+    <summary>Cómo se calcula cada indicador</summary>
+    <dl>
+      <dt>Día de distribución</dt><dd>El índice cae al menos un 0,2% con más volumen que la sesión anterior. Cuenta durante 25 sesiones y caduca antes si el índice sube un 5% desde ese cierre. 4–5 en un índice indican presión vendedora; 6 o más suelen preceder correcciones.</dd>
+      <dt>Intento de rally y FTD</dt><dd>Tras un mínimo, el día 1 es la primera sesión al alza. El día de confirmación (follow-through day) llega del día 4 en adelante: subida de al menos 1,2% con más volumen que la sesión anterior. Si se pierde el mínimo del intento, el conteo vuelve a empezar.</dd>
+      <dt>Aguja (0–100)</dt><dd>Parte de 50. Días de distribución: ≤2 suma 20, 3–4 suma 5, 5 resta 10, ≥6 resta 25; cada caída pendiente de volumen resta 5. Cierre sobre la media de 50 sesiones ±10 y sobre la exponencial de 21 ±5. Caída desde máximos: más de 10% resta 15, 5–10% resta 5, menos suma 5. FTD vigente suma 15, si no resta 5. Amplitud de cada índice (calculada con sus propios miembros): ≥60% de valores sobre su media de 200 suma 5 (menos de 40% resta 5) y más nuevos máximos que mínimos suma 5 (si no, resta 5; sin dato, 0). 0–33 corrección, 34–66 bajo presión, 67–100 tendencia alcista. Cada tarjeta muestra su desglose.</dd>
+      <dt>Exposición recomendada</dt><dd>La da el índice más débil de los dos: aguja &lt;34 → 0–30%, 34–66 → 30–60%, ≥67 → 60–100%.</dd>
+      <dt>Rentabilidad de los índices</dt><dd>1 y 3 meses: frente al cierre de hace 21 y 63 sesiones. YTD: frente al cierre del 31-dic-2025. 1 y 3 años: frente al cierre semanal más próximo a esa fecha. Desde máximo: frente al mayor cierre de los últimos 3 años. En el gráfico, 1M a 6M usan cierres diarios y YTD, 1A y 3A cierres semanales.</dd>
+      <dt>Amplitud</dt><dd>Con los miembros actuales de cada índice: % de valores con cierre sobre su media de 200, 50 y 20 sesiones; nuevos máximos (máximo del día ≥ máximo de las 252 sesiones anteriores) y nuevos mínimos; y valores que suben o bajan en la sesión.</dd>
+      <dt>Rotación sectorial</dt><dd>Para cada ETF Select Sector SPDR: RS 6M = su rentabilidad a 26 semanas menos la del S&amp;P 500; RS 1M = lo mismo a 4 semanas. Liderando: ambas positivas. Debilitándose: 6M positiva y 1M negativa. Mejorando: 6M negativa y 1M positiva. Rezagado: ambas negativas.</dd>
+      <dt>Ranking de industrias</dt><dd>Subindustrias GICS de los miembros del S&amp;P 500 y del Nasdaq 100. Fuerza = 40% × mediana a 3 meses + 30% × mediana a 6 meses + 30% × mediana a 1 año. El percentil del grupo de cada candidato suma en la convicción: top 20% suma 10, top 50% suma 5. Si su subindustria no tiene miembros en esos índices, no suma.</dd>
+      <dt>Trend Template (Minervini)</dt><dd>Ocho condiciones de tendencia alcista de fase 2: precio sobre las medias de 150 y 200 sesiones; la de 150 sobre la de 200; la de 200 subiendo al menos un mes; la de 50 sobre las de 150 y 200; precio sobre la de 50; al menos un 30% sobre el mínimo de 52 semanas; a menos de un 25% del máximo de 52 semanas; y fuerza relativa alta. La RS se mide como rentabilidad ponderada estilo IBD (40% último trimestre, 20% cada uno de los tres anteriores) menos la del S&amp;P 500; se exige al menos +10 puntos.</dd>
+      <dt>VCP (contracción de volatilidad)</dt><dd>Dentro de la base se detectan los retrocesos de más del 5% desde cada máximo. Es válido si hay al menos dos, cada uno igual o más pequeño que el anterior, el último no pasa del 10% y el volumen se seca (el día más flojo de las últimas 10 sesiones por debajo del 60% de la media). Es una detección automática aproximada: confírmala en el gráfico.</dd>
+      <dt>Línea RS</dt><dd>Cociente precio de la acción ÷ S&amp;P 500 en cierres semanales. Si marca máximos de 52 semanas antes que el precio, es una de las señales más fiables de futuro liderazgo.</dd>
+      <dt>Gráficos de velas</dt><dd>3M: velas diarias con media de 50 sesiones y exponencial de 21. 6M: velas diarias con medias de 50 y 200 sesiones. 1A: velas semanales con medias de 10 y 30 semanas (equivalen a las de 50 y 150 sesiones), que es como Minervini y O'Neil leen la tendencia de fondo.</dd>
+      <dt>Resultados</dt><dd>Si la empresa presenta resultados en menos de 21 días, la convicción baja un nivel: un gap tras resultados puede saltar el stop.</dd>
+      <dt>Pivot, zona de compra y stop</dt><dd>Pivot = máximo intradía de la base (o del asa) más 0,10 $. La ruptura vale si cierra por encima con volumen al menos un 40% superior a su media de 50 sesiones. Se compra entre el pivot y un 5% por encima. Stop inicial un 7% bajo el pivot. Objetivos: 2R y 3R (dos y tres veces el riesgo por acción) y el +20% de O'Neil.</dd>
+      <dt>Convicción 2.0</dt><dd>Nota de 0 a 100: 40% la puntuación CAN SLIM (BPA, ventas, catalizador, fuerza relativa, tendencia, base, cercanía al pivot y volumen), hasta 25 por el Trend Template (proporcional a las condiciones cumplidas), 15 por VCP válido (7 si está en formación), hasta 10 por el grupo y 10 si la línea RS está en máximos. A ≥75, B 55–74, C &lt;55. Si no cumple la C de CAN SLIM (BPA &lt;25% o ventas &lt;10%) la nota máxima es B. La convicción final es A = Alta, B = Media, C = Baja, y se ajusta: con el mercado sin tendencia confirmada la máxima es Media, una acción extendida baja un nivel y una que no cumple el Trend Template también.</dd>
+      <dt>Diario</dt><dd>R de cada operación = (salida − entrada) ÷ (entrada − stop). Esperanza = media de R de todas las cerradas; positiva significa que el sistema gana dinero a largo plazo.</dd>
+    </dl>
+    <p class="kp-note">Precios de Yahoo Finance (vía yfinance), miembros de los índices de Wikipedia, fundamentales de las notas de resultados de cada empresa. Se recalcula cada día laborable tras el cierre de EE. UU. y de nuevo por la mañana (para recoger el volumen definitivo). Herramienta educativa: no es asesoramiento de inversión.</p>
+  </details>
+</div>
+
+<p class="kp-foot" data-draw="foot">—</p>
+
+<script src="dash.js"></script>
+<script src="app.js"></script>
+<script src="cands.js"></script>
+<script src="sectores.js"></script>
+<script src="diario.js"></script>
+<script src="main.js"></script>
+</body>
+</html>
