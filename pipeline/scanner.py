@@ -56,12 +56,58 @@ def listed_symbols():
     return out
 
 
+SECTOR_ES = {"Technology": "Tecnología", "Health Care": "Salud", "Finance": "Financiero", "Consumer Discretionary": "Consumo discrecional",
+             "Consumer Staples": "Consumo básico", "Industrials": "Industria", "Energy": "Energía", "Utilities": "Utilities",
+             "Real Estate": "Inmobiliario", "Basic Materials": "Materiales", "Telecommunications": "Telecomunicaciones",
+             "Miscellaneous": "Otros"}
+
+
+def nasdaq_profiles():
+    """Sector, industria y capitalización de todas las acciones de EE. UU. (screener de nasdaq.com, una sola consulta)."""
+    url = "https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=10000&download=true"
+    hdr = {"Accept": "application/json, text/plain, */*", "Origin": "https://www.nasdaq.com", "Referer": "https://www.nasdaq.com/"}
+    try:
+        from curl_cffi import requests as creq
+        resp = creq.get(url, headers=hdr, impersonate="chrome", timeout=60)
+    except Exception:  # noqa: BLE001
+        resp = requests.get(url, headers={**hdr, "User-Agent": "Mozilla/5.0"}, timeout=60)
+    rows = resp.json()["data"]["rows"]
+    out = {}
+    for r in rows:
+        sym = str(r.get("symbol", "")).strip().replace("/", "-").replace(".", "-")
+        try:
+            mc = float(r.get("marketCap") or 0) or None
+        except ValueError:
+            mc = None
+        ind = (r.get("industry") or "").strip()
+        sec = (r.get("sector") or "").strip()
+        if sym and (ind or sec):
+            out[sym] = {"industry": ind or "—", "sector": SECTOR_ES.get(sec, sec or "—"), "mcap": mc}
+    U.log(f"  perfiles de nasdaq.com: {len(out)} acciones con sector e industria")
+    return out
+
+
+def add_profiles(cache):
+    """Añade sector/industria/capitalización al universo si faltan (se guardan con la copia semanal)."""
+    if cache.get("profiles"):
+        return cache
+    try:
+        prof = nasdaq_profiles()
+        cache["profiles"] = {tk: prof[tk] for tk in cache["tickers"] if tk in prof}
+        with open(UNIVERSE_CACHE, "w") as f:
+            json.dump(cache, f, ensure_ascii=False)
+    except Exception as e:  # noqa: BLE001
+        U.log("  no se pudieron leer los perfiles de nasdaq.com:", e)
+        U.WARN.append("Grupos industriales no disponibles hoy (nasdaq.com no respondió).")
+    return cache
+
+
 def liquid_universe():
     """Lista de acciones líquidas; se recalcula si la copia tiene más de 6 días."""
     cache = U.load_json(UNIVERSE_CACHE)
     if cache and (date.today() - date.fromisoformat(cache["date"])).days < 7:
         U.log(f"  universo líquido de la copia del {cache['date']}: {len(cache['tickers'])} acciones")
-        return cache
+        return add_profiles(cache)
     U.log("  renovando universo (puede tardar unos minutos)…")
     try:
         syms = listed_symbols()
@@ -85,7 +131,7 @@ def liquid_universe():
     with open(UNIVERSE_CACHE, "w") as f:
         json.dump(res, f, ensure_ascii=False)
     U.log(f"  universo líquido: {len(liquid)} de {len(syms)}")
-    return res
+    return add_profiles(res)
 
 
 def weighted_perf(c: pd.Series):
@@ -354,12 +400,27 @@ def main():
         perf[tk] = weighted_perf(df["close"])
     s = pd.Series(perf)
     rs = (s.rank(pct=True) * 98 + 1).round().clip(1, 99)
+    # ranking de grupos industriales: RS Rating mediano de sus acciones líquidas (mínimo 3)
+    prof = uni.get("profiles", {})
+    groups = {}
+    for tk in perf:
+        ind = prof.get(tk, {}).get("industry")
+        if ind and ind != "—":
+            groups.setdefault(ind, []).append(rs[tk])
+    gstats = sorted(((ind, float(np.median(v)), len(v)) for ind, v in groups.items() if len(v) >= 3), key=lambda x: -x[1])
+    grank = {ind: (i + 1, med, n) for i, (ind, med, n) in enumerate(gstats)}
+    U.log(f"  {len(gstats)} grupos industriales con 3 o más acciones")
     rows, tt_count = [], 0
     for tk in perf:
         r = analyse(tk, px[tk], rs[tk], as_of)
         if r is not None:
             r["company"] = uni["tickers"][tk]["name"]
             r["exchange"] = uni["tickers"][tk]["exchange"]
+            p = prof.get(tk, {})
+            g = grank.get(p.get("industry"))
+            r.update(group=p.get("industry") or "—", group_sector=p.get("sector") or "—",
+                     group_rank=g[0] if g else None, group_total=len(gstats), group_rs=round(g[1]) if g else None,
+                     group_size=g[2] if g else None, mcap_nq=round(p["mcap"] / 1e9, 2) if p.get("mcap") else None)
             rows.append(r)
     tt_count = sum(1 for tk in perf if _tt_only(px[tk], rs[tk], as_of))
     U.log(f"  {len(perf)} con historia suficiente · {tt_count} cumplen el Trend Template · {len(rows)} con RS ≥ {MIN_RS}")
@@ -371,6 +432,13 @@ def main():
     U.log(f"  con BPA: {n_eps} · con ventas: {sum(1 for r in rows if r['sales_q'] is not None)}")
     if rows and n_eps < len(rows) * 0.3:
         U.WARN.append(f"Crecimiento disponible solo para {n_eps} de {len(rows)} finalistas.")
+    for r in rows:
+        if r.get("mcap") is None and r.get("mcap_nq"):
+            r["mcap"] = r["mcap_nq"]
+        if r.get("sector") in (None, "—"):
+            r["sector"] = r["group_sector"]
+        if r.get("industry") in (None, "—"):
+            r["industry"] = r["group"]
     rows = [r for r in rows if r.get("mcap") is None or r["mcap"] * 1e9 >= MIN_MCAP]
     rows.sort(key=lambda r: -r["rs_rating"])
     earnings_dates(rows)
@@ -425,6 +493,8 @@ def main():
     U.write("scanner", rows, src)
     U.write("scanner_summary", summary, src)
     U.write("scanner_prices", prices, src)
+    U.write("scanner_groups", [dict(rank=r, industry=ind, rs_median=round(med), members=n) for ind, (r, med, n) in grank.items()],
+            "Industrias de nasdaq.com; RS Rating mediano de sus acciones líquidas")
     U.log(f"Escáner listo en {summary[0]['minutes']} min.")
 
 
