@@ -18,7 +18,7 @@
     ["status", "Estado", (r) => r.status],
     ["base_weeks", "Base", (r) => (r.base_weeks >= 3 ? f1(r.base_weeks) + " sem · -" + f1(r.base_depth) + "%" : "—")],
     ["vcp", "VCP", (r) => (r.vcp === "VCP válido" ? "✓ válido" : r.vcp === "VCP en formación" ? "en formación" : "—")],
-    ["eps_q", "BPA trim.", (r) => (r.eps_q == null ? "—" : (r.eps_q > 0 ? "+" : "") + r.eps_q + "%")],
+    ["eps_q", "BPA trim.", (r) => (r.eps_q == null ? "—" : r.eps_q === 999 ? "a beneficios" : (r.eps_q > 0 ? "+" : "") + r.eps_q + "%")],
     ["sales_q", "Ventas trim.", (r) => (r.sales_q == null ? "—" : (r.sales_q > 0 ? "+" : "") + r.sales_q + "%")],
     ["ud_ratio", "Vol. alza/baja", (r) => L.format(",.2f")(r.ud_ratio)],
     ["earnings_days", "Resultados", (r) => (r.earnings_days == null ? "—" : r.earnings_days < 0 ? "—" : "en " + r.earnings_days + " d")],
@@ -144,11 +144,13 @@
     const chart = mk("div", "kp-candle");
     const info = mk("ul", "kp-facts");
     const li = (b, t) => { const x = mk("li"); x.append(mk("b", null, b + " "), t); info.append(x); };
-    li("Empresa:", r.company + " · " + r.sector + " · " + r.industry + (r.mcap ? " · " + L.format(",.1f")(r.mcap) + " mil M$" : ""));
+    li("Empresa:", r.company + " · " + r.sector + " · " + r.industry + (r.mcap ? " · capitalización ≈ " + L.format(",.1f")(r.mcap) + " mil M$" : ""));
     li("Base:", r.base + " desde el " + fdate(r.base_start, true) + " (" + f1(r.base_weeks) + " semanas, profundidad " + f1(r.base_depth) + "%). Pivot " + f2(r.pivot) + " $, zona de compra hasta " + f2(r.pivot * 1.05) + " $, stop orientativo " + f2(r.pivot * 0.93) + " $.");
     li("VCP:", r.vcp + " · contracciones " + r.vcp_contractions + " · volumen mínimo de 10 días " + L.format(",.2f")(r.vol_dry) + "× la media");
     li("Fuerza:", "RS Rating " + r.rs_rating + " · " + sgn(r.from_hi52) + " desde máximo de 52 sem. · " + sgn(r.vs_ma50) + " sobre su media de 50 · volumen al alza/a la baja " + L.format(",.2f")(r.ud_ratio));
-    li("Crecimiento:", "BPA trimestral " + (r.eps_q == null ? "sin dato" : sgn(r.eps_q)) + " · ventas " + (r.sales_q == null ? "sin dato" : sgn(r.sales_q)) + (r.roe != null ? " · ROE " + r.roe + "%" : ""));
+    li("Crecimiento:", (r.fq ? "trimestre " + r.fq.replace("T", " T") + " frente al mismo de un año antes: " : "") +
+      "BPA " + (r.eps_q == null ? "sin dato" : r.eps_q === 999 ? "pasa de pérdidas a beneficios" : sgn(r.eps_q)) +
+      " · ventas " + (r.sales_q == null ? "sin dato" : sgn(r.sales_q)) + (r.fund_note ? " (" + r.fund_note + ")" : ""));
     li("Resultados:", r.next_earnings ? fdate(r.next_earnings, true) + (r.earnings_days != null && r.earnings_days >= 0 && r.earnings_days <= 21 ? " (¡menos de 3 semanas!)" : "") : "sin fecha");
     li("Liquidez:", L.format(",.0f")(r.avg_dollar_vol) + " M$ negociados al día de media · en lista desde el " + fdate(r.first_seen, true));
     box.append(chart, info);
