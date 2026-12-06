@@ -165,14 +165,18 @@ def analyse(tk, df, rs_rating, as_of):
                 vol_ratio=round(float(v.iloc[-1]) / avg50v, 2) if avg50v else None)
 
 
-SEC_UA = {"User-Agent": "panel-inversion 10kike@users.noreply.github.com", "Accept-Encoding": "gzip, deflate"}
+SEC_UA = {"User-Agent": os.environ.get("SEC_USER_AGENT") or "Panel Inversion KIKE 10kike@users.noreply.github.com",
+          "Accept-Encoding": "gzip, deflate", "Accept": "application/json"}
 _SEC = {}
 
 
 def sec_cik_map():
     if "map" not in _SEC:
         try:
-            j = requests.get("https://www.sec.gov/files/company_tickers.json", headers=SEC_UA, timeout=30).json()
+            resp = requests.get("https://www.sec.gov/files/company_tickers.json", headers=SEC_UA, timeout=30)
+            if resp.status_code != 200:
+                U.log(f"  SEC respondió {resp.status_code}: {resp.text[:200]!r}")
+            j = resp.json()
             _SEC["map"] = {v["ticker"].upper().replace(".", "-"): int(v["cik_str"]) for v in j.values()}
         except Exception as e:  # noqa: BLE001
             U.log("  SEC: no se pudo leer la tabla de tickers:", e)
