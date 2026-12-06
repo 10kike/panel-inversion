@@ -271,7 +271,7 @@
   // ---------------------------------------------------------------- gráfico de índices
   document.querySelectorAll(".kp-btn[data-range]").forEach((b) => {
     b.addEventListener("click", () => {
-      window.kpRange = +b.getAttribute("data-range");
+      window.kpRange = b.getAttribute("data-range");
       document.querySelectorAll(".kp-btn[data-range]").forEach((x) => x.classList.toggle("kp-on", x === b));
       dash.draw("idxchart");
     });
