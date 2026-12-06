@@ -32,6 +32,6 @@ Todo lo demás (precios, distribución, amplitud, sectores, industrias, Trend Te
 
 ## Fuentes
 
-Precios de Yahoo Finance (librería `yfinance`), miembros del S&P 500 y del Nasdaq 100 de Wikipedia, fundamentales de las notas de resultados de cada empresa.
+Precios de Yahoo Finance (librería `yfinance`), miembros del S&P 500 y del Nasdaq 100 de Wikipedia, universo del escáner de Nasdaq Trader, crecimiento trimestral de BPA y ventas de la SEC (EDGAR) o, si no responde, de Yahoo Finance; fundamentales de los candidatos de las notas de resultados de cada empresa.
 
 *Herramienta educativa: no es asesoramiento de inversión.*
