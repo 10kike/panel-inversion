@@ -47,6 +47,8 @@ jobs:
       - name: Escáner de todo el mercado
         id: escaner
         continue-on-error: true
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
         run: python pipeline/scanner.py
 
       - name: Guardar datos en el repositorio
