@@ -180,6 +180,7 @@ def sec_cik_map():
             _SEC["map"] = {v["ticker"].upper().replace(".", "-"): int(v["cik_str"]) for v in j.values()}
         except Exception as e:  # noqa: BLE001
             U.log("  SEC: no se pudo leer la tabla de tickers:", e)
+            U.WARN.append("SEC EDGAR no respondió; crecimiento tomado de Yahoo.")
             _SEC["map"] = {}
     return _SEC["map"]
 
@@ -219,14 +220,50 @@ def _growth(series):
     return round((a / b - 1) * 100), f"{last[0]}T{last[1]}"
 
 
+def _yahoo_series(tk):
+    """BPA y ventas trimestrales del endpoint de series de Yahoo (no requiere sesión)."""
+    try:
+        from curl_cffi import requests as creq  # incluido con yfinance; imita a un navegador
+        get = lambda u: creq.get(u, impersonate="chrome", timeout=30)
+    except Exception:  # noqa: BLE001
+        get = lambda u: requests.get(u, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    now = int(time.time())
+    url = (f"https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{tk}?symbol={tk}"
+           f"&type=quarterlyDilutedEPS,quarterlyBasicEPS,quarterlyTotalRevenue&period1={now - 3 * 365 * 86400}&period2={now}")
+    j = get(url).json()
+    out = {}
+    for res in j.get("timeseries", {}).get("result", []):
+        typ = (res.get("meta", {}).get("type") or [None])[0]
+        pts = {}
+        for e in res.get(typ) or []:
+            if e and e.get("reportedValue"):
+                d = date.fromisoformat(e["asOfDate"])
+                pts[(d.year, (d.month - 1) // 3 + 1)] = e["reportedValue"]["raw"]
+        if pts:
+            out[typ] = pts
+    eps = out.get("quarterlyDilutedEPS") or out.get("quarterlyBasicEPS") or {}
+    return eps, out.get("quarterlyTotalRevenue", {})
+
+
 def fundamentals(row):
     """Crecimiento trimestral de BPA y ventas (SEC EDGAR), sector SIC y capitalización aproximada."""
     tk = row["ticker"]
     row.update(sector="—", industry="—", mcap=None, eps_q=None, sales_q=None, roe=None, next_earnings=None, fq=None)
     cik = sec_cik_map().get(tk)
     if not cik:
-        row["fund_note"] = "sin datos en la SEC (empresa extranjera o sin ficha)"
+        try:
+            eps, rev = _yahoo_series(tk)
+            row["eps_q"], q1 = _growth(eps)
+            row["sales_q"], q2 = _growth(rev)
+            row["fq"] = q1 or q2
+            row["fund_src"] = "Yahoo"
+            if row["eps_q"] is None and row["sales_q"] is None:
+                row["fund_note"] = "sin datos trimestrales"
+        except Exception as e:  # noqa: BLE001
+            row["fund_note"] = f"sin datos ({str(e)[:50]})"
+        time.sleep(0.15)
         return row
+    row["fund_src"] = "SEC"
     try:
         cf = requests.get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json", headers=SEC_UA, timeout=30).json()
         g = cf.get("facts", {}).get("us-gaap", {})
@@ -330,7 +367,10 @@ def main():
     U.log(f"Escáner 4/5 Fundamentales de {len(rows)} finalistas (SEC EDGAR)")
     for r in rows:
         fundamentals(r)
-    U.log(f"  con BPA: {sum(1 for r in rows if r['eps_q'] is not None)} · con ventas: {sum(1 for r in rows if r['sales_q'] is not None)}")
+    n_eps = sum(1 for r in rows if r['eps_q'] is not None)
+    U.log(f"  con BPA: {n_eps} · con ventas: {sum(1 for r in rows if r['sales_q'] is not None)}")
+    if rows and n_eps < len(rows) * 0.3:
+        U.WARN.append(f"Crecimiento disponible solo para {n_eps} de {len(rows)} finalistas.")
     rows = [r for r in rows if r.get("mcap") is None or r["mcap"] * 1e9 >= MIN_MCAP]
     rows.sort(key=lambda r: -r["rs_rating"])
     earnings_dates(rows)
@@ -340,17 +380,27 @@ def main():
         ne = r.get("next_earnings")
         r["earnings_days"] = (date.fromisoformat(ne) - today).days if ne else None
 
-    hist = U.load_json(HISTORY, {})
+    hist = U.load_json(HISTORY, {}) or {}
+    if hist and "first_seen" not in hist:  # formato antiguo: {ticker: fecha}
+        hist = {"as_of": max(hist.values()), "first_seen": hist, "new": []}
     as_of_s = as_of.strftime("%Y-%m-%d")
-    first_run = not hist
-    new_hist = {}
+    prev = hist.get("first_seen", {})
+    same_day = hist.get("as_of") == as_of_s
+    new_list = []
     for r in rows:
-        fs = hist.get(r["ticker"], as_of_s)
-        new_hist[r["ticker"]] = fs
-        r["first_seen"] = fs
-        r["is_new"] = (not first_run) and fs == as_of_s
+        tk = r["ticker"]
+        r["first_seen"] = prev.get(tk, as_of_s)
+        if not hist:
+            r["is_new"] = False
+        elif same_day:
+            r["is_new"] = tk in hist.get("new", []) or tk not in prev
+        else:
+            r["is_new"] = tk not in prev
+        if r["is_new"]:
+            new_list.append(tk)
     with open(HISTORY, "w") as f:
-        json.dump(new_hist, f, ensure_ascii=False, indent=0)
+        json.dump({"as_of": as_of_s, "first_seen": {r["ticker"]: r["first_seen"] for r in rows}, "new": new_list},
+                  f, ensure_ascii=False, indent=0)
     rows.sort(key=lambda r: (-r["rs_rating"], -r["score"]))
     for i, r in enumerate(rows):
         r["rank"] = i + 1
@@ -371,7 +421,7 @@ def main():
                     near_pivot=sum(1 for r in rows if -5 <= r["dist_pivot"] <= 5 and r["base_weeks"] >= 3),
                     new_today=sum(1 for r in rows if r["is_new"]), universe_date=uni["date"], warnings=U.WARN,
                     minutes=round((time.time() - t0) / 60, 1))]
-    src = f"Universo: Nasdaq Trader; precios y fundamentales: Yahoo Finance; cierre del {as_of_s}"
+    src = f"Universo: Nasdaq Trader; precios: Yahoo Finance; crecimiento: SEC EDGAR o Yahoo; cierre del {as_of_s}"
     U.write("scanner", rows, src)
     U.write("scanner_summary", summary, src)
     U.write("scanner_prices", prices, src)
