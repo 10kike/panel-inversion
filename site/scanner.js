@@ -13,6 +13,7 @@
     ["rank", "#", (r) => String(r.rank)],
     ["ticker", "Ticker", null],
     ["rs_rating", "RS", (r) => String(r.rs_rating)],
+    ["group_rank", "Grupo industrial", null],
     ["close", "Precio", (r) => f2(r.close)],
     ["dist_pivot", "Vs. pivot", (r) => sgn(r.dist_pivot)],
     ["status", "Estado", (r) => r.status],
@@ -83,7 +84,7 @@
       const th = mk("th", key === "ticker" || key === "status" ? "kp-left" : null, label + (st.sort === key ? (st.dir < 0 ? " ▼" : " ▲") : ""));
       th.style.cursor = "pointer";
       th.addEventListener("click", () => {
-        if (st.sort === key) st.dir = -st.dir; else { st.sort = key; st.dir = key === "ticker" || key === "dist_pivot" ? 1 : -1; }
+        if (st.sort === key) st.dir = -st.dir; else { st.sort = key; st.dir = key === "ticker" || key === "dist_pivot" || key === "group_rank" || key === "rank" ? 1 : -1; }
         dash.draw("scantable");
       });
       hr.append(th);
@@ -99,6 +100,16 @@
           td.append(mk("b", "kp-stk", r.ticker));
           if (r.is_new) td.append(mk("span", "kp-new", "nueva"));
           td.append(mk("div", "kp-co", r.company));
+        } else if (key === "group_rank") {
+          td = mk("td", "kp-left kp-grp");
+          const nm = mk("div", "kp-gname", r.group && r.group !== "—" ? r.group : "sin clasificar");
+          nm.title = (r.group_sector || "") + " · " + (r.group || "");
+          td.append(nm);
+          if (r.group_rank) {
+            const top = r.group_rank <= Math.ceil(r.group_total * 0.2);
+            const mid = r.group_rank <= Math.ceil(r.group_total * 0.5);
+            td.append(mk("span", "kp-grank " + (top ? "kp-pos" : mid ? "" : "kp-neg"), "#" + r.group_rank + " de " + r.group_total));
+          }
         } else {
           let cls = key === "status" ? "kp-left" : null;
           if (key === "dist_pivot") cls = r.dist_pivot >= 0 && r.dist_pivot <= 5 ? "kp-pos" : r.dist_pivot > 5 ? "kp-warnc" : null;
@@ -145,6 +156,8 @@
     const info = mk("ul", "kp-facts");
     const li = (b, t) => { const x = mk("li"); x.append(mk("b", null, b + " "), t); info.append(x); };
     li("Empresa:", r.company + " · " + r.sector + " · " + r.industry + (r.mcap ? " · capitalización ≈ " + L.format(",.1f")(r.mcap) + " mil M$" : ""));
+    li("Grupo industrial:", (r.group && r.group !== "—" ? r.group + " (" + r.group_sector + ")" : "sin clasificar") +
+      (r.group_rank ? " · puesto " + r.group_rank + " de " + r.group_total + " grupos · RS mediano del grupo " + r.group_rs + " con " + r.group_size + " acciones líquidas" : ""));
     li("Base:", r.base + " desde el " + fdate(r.base_start, true) + " (" + f1(r.base_weeks) + " semanas, profundidad " + f1(r.base_depth) + "%). Pivot " + f2(r.pivot) + " $, zona de compra hasta " + f2(r.pivot * 1.05) + " $, stop orientativo " + f2(r.pivot * 0.93) + " $.");
     li("VCP:", r.vcp + " · contracciones " + r.vcp_contractions + " · volumen mínimo de 10 días " + L.format(",.2f")(r.vol_dry) + "× la media");
     li("Fuerza:", "RS Rating " + r.rs_rating + " · " + sgn(r.from_hi52) + " desde máximo de 52 sem. · " + sgn(r.vs_ma50) + " sobre su media de 50 · volumen al alza/a la baja " + L.format(",.2f")(r.ud_ratio));
