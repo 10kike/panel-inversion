@@ -1,0 +1,202 @@
+(function () {
+  const { L, f2, f1, sgn, MES, fdate, mk, failed } = window.KP;
+  const st = (window.kpScan = window.kpScan || { filter: "todas", sort: "rs_rating", dir: -1, all: false, open: null });
+
+  const FILTERS = [
+    ["todas", "Todas"],
+    ["pivot", "Cerca del pivot (±5%)"],
+    ["vcp", "Con VCP"],
+    ["nuevas", "Nuevas hoy"],
+    ["base", "Base válida"],
+  ];
+  const COLS = [
+    ["rank", "#", (r) => String(r.rank)],
+    ["ticker", "Ticker", null],
+    ["rs_rating", "RS", (r) => String(r.rs_rating)],
+    ["close", "Precio", (r) => f2(r.close)],
+    ["dist_pivot", "Vs. pivot", (r) => sgn(r.dist_pivot)],
+    ["status", "Estado", (r) => r.status],
+    ["base_weeks", "Base", (r) => (r.base_weeks >= 3 ? f1(r.base_weeks) + " sem · -" + f1(r.base_depth) + "%" : "—")],
+    ["vcp", "VCP", (r) => (r.vcp === "VCP válido" ? "✓ válido" : r.vcp === "VCP en formación" ? "en formación" : "—")],
+    ["eps_q", "BPA trim.", (r) => (r.eps_q == null ? "—" : (r.eps_q > 0 ? "+" : "") + r.eps_q + "%")],
+    ["sales_q", "Ventas trim.", (r) => (r.sales_q == null ? "—" : (r.sales_q > 0 ? "+" : "") + r.sales_q + "%")],
+    ["ud_ratio", "Vol. alza/baja", (r) => L.format(",.2f")(r.ud_ratio)],
+    ["earnings_days", "Resultados", (r) => (r.earnings_days == null ? "—" : r.earnings_days < 0 ? "—" : "en " + r.earnings_days + " d")],
+    ["score", "Puntos", (r) => String(r.score)],
+  ];
+
+  function pass(r) {
+    if (st.filter === "pivot") return r.dist_pivot >= -5 && r.dist_pivot <= 5 && r.base_weeks >= 3;
+    if (st.filter === "vcp") return r.vcp !== "Sin VCP";
+    if (st.filter === "nuevas") return r.is_new;
+    if (st.filter === "base") return r.base === "Base válida";
+    return true;
+  }
+
+  dash.draw("scankpis", (el) => {
+    const d = dash.data("scanner_summary");
+    if (failed(el, d, "el resumen del escáner")) return;
+    const s = d.data[0];
+    const box = (cls, k, v, sub) => {
+      const b = mk("div", "kp-kpi " + cls);
+      b.append(mk("div", "kp-k", k), mk("div", "kp-v", v));
+      if (sub) b.append(mk("div", "kp-s", sub));
+      return b;
+    };
+    el.replaceChildren(
+      box("", "Acciones analizadas", L.format(",d")(s.analysed), "líquidas de " + L.format(",d")(s.listed || 0) + " cotizadas"),
+      box(s.tt_pct >= 20 ? "kp-ok" : s.tt_pct >= 10 ? "kp-warn" : "kp-bad", "Cumplen el Trend Template", L.format(",d")(s.trend_template), f1(s.tt_pct) + "% del universo"),
+      box("kp-ok", "Líderes (TT + RS ≥ 80)", L.format(",d")(s.finalists), "capitalización ≥ 500 M$"),
+      box(s.near_pivot ? "kp-ok" : "", "A ±5% del pivot", String(s.near_pivot), "candidatas a ruptura"),
+      box(s.new_today ? "kp-warn" : "", "Nuevas hoy", String(s.new_today), "entran hoy en la lista")
+    );
+  });
+
+  dash.draw("scanfilters", (el) => {
+    el.replaceChildren(...FILTERS.map(([k, t]) => {
+      const b = mk("button", "kp-btn" + (st.filter === k ? " kp-on" : ""), t);
+      b.type = "button";
+      b.addEventListener("click", () => { st.filter = k; st.open = null; dash.draw("scanfilters"); dash.draw("scantable"); });
+      return b;
+    }));
+  });
+
+  dash.draw("scantable", (el) => {
+    const d = dash.data("scanner");
+    const P = dash.data("scanner_prices");
+    if (failed(el, d, "el escáner")) return;
+    let rows = d.data.filter(pass);
+    const k = st.sort;
+    rows = rows.slice().sort((a, b) => {
+      const x = a[k], y = b[k];
+      if (x == null && y == null) return 0;
+      if (x == null) return 1;
+      if (y == null) return -1;
+      return (typeof x === "string" ? x.localeCompare(y) : x - y) * st.dir;
+    });
+    const total = rows.length;
+    if (!st.all) rows = rows.slice(0, 30);
+    const table = mk("table", "kp-table kp-scan");
+    const thead = mk("thead");
+    const hr = mk("tr");
+    COLS.forEach(([key, label]) => {
+      const th = mk("th", key === "ticker" || key === "status" ? "kp-left" : null, label + (st.sort === key ? (st.dir < 0 ? " ▼" : " ▲") : ""));
+      th.style.cursor = "pointer";
+      th.addEventListener("click", () => {
+        if (st.sort === key) st.dir = -st.dir; else { st.sort = key; st.dir = key === "ticker" || key === "dist_pivot" ? 1 : -1; }
+        dash.draw("scantable");
+      });
+      hr.append(th);
+    });
+    thead.append(hr);
+    const tb = mk("tbody");
+    rows.forEach((r) => {
+      const tr = mk("tr", "kp-srow" + (st.open === r.ticker ? " open" : ""));
+      COLS.forEach(([key, , fmt]) => {
+        let td;
+        if (key === "ticker") {
+          td = mk("td", "kp-left");
+          td.append(mk("b", "kp-stk", r.ticker));
+          if (r.is_new) td.append(mk("span", "kp-new", "nueva"));
+          td.append(mk("div", "kp-co", r.company));
+        } else {
+          let cls = key === "status" ? "kp-left" : null;
+          if (key === "dist_pivot") cls = r.dist_pivot >= 0 && r.dist_pivot <= 5 ? "kp-pos" : r.dist_pivot > 5 ? "kp-warnc" : null;
+          if (key === "rs_rating") cls = r.rs_rating >= 90 ? "kp-pos" : null;
+          if (key === "eps_q" || key === "sales_q") cls = r[key] == null ? null : r[key] >= (key === "eps_q" ? 25 : 20) ? "kp-pos" : r[key] < 0 ? "kp-neg" : null;
+          if (key === "earnings_days") cls = r.earnings_days != null && r.earnings_days >= 0 && r.earnings_days <= 21 ? "kp-warnc" : null;
+          if (key === "ud_ratio") cls = r.ud_ratio >= 1.2 ? "kp-pos" : r.ud_ratio < 0.9 ? "kp-neg" : null;
+          td = mk("td", cls, fmt(r));
+        }
+        tr.append(td);
+      });
+      tr.addEventListener("click", () => { st.open = st.open === r.ticker ? null : r.ticker; dash.draw("scantable"); });
+      tb.append(tr);
+      if (st.open === r.ticker) {
+        const tr2 = mk("tr", "kp-sdet");
+        const td = mk("td");
+        td.colSpan = COLS.length;
+        td.append(detail(r, P));
+        tr2.append(td);
+        tb.append(tr2);
+      }
+    });
+    table.append(thead, tb);
+    const wrap = mk("div", "kp-tablewrap");
+    wrap.append(table);
+    const foot = mk("div", "kp-sfoot");
+    foot.append(mk("span", "kp-note", "Mostrando " + rows.length + " de " + total + ". Pulsa una fila para ver el gráfico y el detalle; pulsa una cabecera para ordenar. "));
+    if (total > 30) {
+      const b = mk("button", "kp-btn", st.all ? "Ver solo 30" : "Ver todas (" + total + ")");
+      b.type = "button";
+      b.addEventListener("click", () => { st.all = !st.all; dash.draw("scantable"); });
+      foot.append(b);
+    }
+    if (!total) {
+      el.replaceChildren(mk("p", "kp-note", "Ninguna acción cumple este filtro hoy."));
+      return;
+    }
+    el.replaceChildren(wrap, foot);
+  });
+
+  function detail(r, P) {
+    const box = mk("div", "kp-sdetail");
+    const chart = mk("div", "kp-candle");
+    const info = mk("ul", "kp-facts");
+    const li = (b, t) => { const x = mk("li"); x.append(mk("b", null, b + " "), t); info.append(x); };
+    li("Empresa:", r.company + " · " + r.sector + " · " + r.industry + (r.mcap ? " · " + L.format(",.1f")(r.mcap) + " mil M$" : ""));
+    li("Base:", r.base + " desde el " + fdate(r.base_start, true) + " (" + f1(r.base_weeks) + " semanas, profundidad " + f1(r.base_depth) + "%). Pivot " + f2(r.pivot) + " $, zona de compra hasta " + f2(r.pivot * 1.05) + " $, stop orientativo " + f2(r.pivot * 0.93) + " $.");
+    li("VCP:", r.vcp + " · contracciones " + r.vcp_contractions + " · volumen mínimo de 10 días " + L.format(",.2f")(r.vol_dry) + "× la media");
+    li("Fuerza:", "RS Rating " + r.rs_rating + " · " + sgn(r.from_hi52) + " desde máximo de 52 sem. · " + sgn(r.vs_ma50) + " sobre su media de 50 · volumen al alza/a la baja " + L.format(",.2f")(r.ud_ratio));
+    li("Crecimiento:", "BPA trimestral " + (r.eps_q == null ? "sin dato" : sgn(r.eps_q)) + " · ventas " + (r.sales_q == null ? "sin dato" : sgn(r.sales_q)) + (r.roe != null ? " · ROE " + r.roe + "%" : ""));
+    li("Resultados:", r.next_earnings ? fdate(r.next_earnings, true) + (r.earnings_days != null && r.earnings_days >= 0 && r.earnings_days <= 21 ? " (¡menos de 3 semanas!)" : "") : "sin fecha");
+    li("Liquidez:", L.format(",.0f")(r.avg_dollar_vol) + " M$ negociados al día de media · en lista desde el " + fdate(r.first_seen, true));
+    box.append(chart, info);
+    requestAnimationFrame(() => {
+      if (P.status !== "ok") { chart.replaceChildren(mk("p", "kp-note", P.status === "loading" ? "Cargando gráfico…" : "Gráfico no disponible.")); return; }
+      const rows = P.data.filter((x) => x.ticker === r.ticker);
+      if (!rows.length) { chart.replaceChildren(mk("p", "kp-note", "Gráfico disponible solo para las 100 primeras y las cercanas al pivot.")); return; }
+      candles(chart, r, rows);
+    });
+    return box;
+  }
+
+  function candles(box, c, rows) {
+    const W = Math.max(280, Math.min(box.clientWidth || 560, 760)), Hp = 170, Hv = 36, H = Hp + Hv + 22;
+    const m = { l: 4, r: 62, t: 6 };
+    const x = d3.scaleBand().domain(rows.map((r) => r.date)).range([m.l, W - m.r]).padding(0.25);
+    const lo = d3.min(rows, (r) => +r.low) * 0.985, hi = d3.max([d3.max(rows, (r) => +r.high), c.pivot * 1.05]) * 1.01;
+    const y = d3.scaleLinear().domain([lo, hi]).range([m.t + Hp, m.t]);
+    const yv = d3.scaleLinear().domain([0, d3.max(rows, (r) => +r.volume)]).range([m.t + Hp + Hv, m.t + Hp + 6]);
+    const svg = d3.create("svg").attr("width", W).attr("height", H).attr("role", "img")
+      .attr("aria-label", c.ticker + ": velas diarias de 6 meses, pivot " + f2(c.pivot));
+    const x0 = m.l, x1 = W - m.r;
+    if (c.pivot * 1.05 > lo) svg.append("rect").attr("x", x0).attr("width", x1 - x0).attr("y", y(c.pivot * 1.05)).attr("height", Math.max(0, y(c.pivot) - y(c.pivot * 1.05)))
+      .style("fill", "var(--color-ok)").style("opacity", 0.14);
+    rows.forEach((r) => {
+      const up = +r.close >= +r.open;
+      svg.append("rect").attr("x", x(r.date)).attr("width", x.bandwidth()).attr("y", yv(+r.volume)).attr("height", yv(0) - yv(+r.volume))
+        .style("fill", up ? "var(--color-ok)" : "var(--color-bad)").style("opacity", 0.45);
+    });
+    const line = (key, color) => svg.append("path")
+      .datum(rows.filter((r) => r[key] != null && r[key] >= lo))
+      .attr("d", d3.line().x((r) => x(r.date) + x.bandwidth() / 2).y((r) => y(r[key])))
+      .attr("fill", "none").style("stroke", color).attr("stroke-width", 1.4);
+    line("ma50", dash.colors[0]);
+    line("ma200", dash.colors[1]);
+    rows.forEach((r) => {
+      const up = +r.close >= +r.open, col = up ? "var(--color-ok)" : "var(--color-bad)", cx = x(r.date) + x.bandwidth() / 2;
+      svg.append("line").attr("x1", cx).attr("x2", cx).attr("y1", y(+r.high)).attr("y2", y(+r.low)).style("stroke", col);
+      svg.append("rect").attr("x", x(r.date)).attr("width", Math.max(1, x.bandwidth())).attr("y", y(Math.max(+r.open, +r.close)))
+        .attr("height", Math.max(1, Math.abs(y(+r.open) - y(+r.close)))).style("fill", col);
+    });
+    svg.append("line").attr("x1", x0).attr("x2", x1).attr("y1", y(c.pivot)).attr("y2", y(c.pivot)).style("stroke", "var(--color-fg)").attr("stroke-dasharray", "4 3");
+    svg.append("text").attr("class", "kp-cl").attr("x", x1 + 4).attr("y", y(c.pivot) + 3).style("fill", "var(--color-fg)").text("Pivot " + f2(c.pivot));
+    rows.filter((r, i) => i === 0 || r.date.slice(5, 7) !== rows[i - 1].date.slice(5, 7)).forEach((r) =>
+      svg.append("text").attr("class", "kp-cl").attr("x", x(r.date)).attr("y", H - 4).style("fill", "var(--cds-text-secondary)").text(MES[+r.date.slice(5, 7) - 1]));
+    const leg = mk("div", "kp-cleg");
+    const sw = (color, t) => { const s = mk("span", null, t); s.style.setProperty("--kp-c", color); return s; };
+    leg.append(sw(dash.colors[0], "Media 50"), sw(dash.colors[1], "Media 200"), sw("var(--color-ok)", "Zona de compra (pivot a +5%)"));
+    box.replaceChildren(svg.node(), leg);
+  }
+})();

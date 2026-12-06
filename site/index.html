@@ -118,8 +118,16 @@
     </div>
   </section>
 
+  <section id="escaner" class="kp-section">
+    <h2 class="kp-h2">4 · Escáner del mercado de EE. UU.</h2>
+    <p class="kp-intro">Cada día se analizan todas las acciones líquidas de Nasdaq, NYSE y AMEX (precio ≥ 10 $, ≥ 5 M$ negociados al día, capitalización ≥ 500 M$). Pasan las que cumplen el Trend Template completo, tienen un RS Rating de 80 o más y están a menos del 25% de su máximo de 52 semanas. El crecimiento del BPA y de las ventas no excluye a nadie: suma en la puntuación.</p>
+    <div class="kp-kpis" data-draw="scankpis"></div>
+    <div class="kp-sfilters" data-draw="scanfilters"></div>
+    <div data-draw="scantable"></div>
+  </section>
+
   <section id="candidatos" class="kp-section">
-    <h2 class="kp-h2">4 · Candidatos para swing (CAN SLIM + Minervini)</h2>
+    <h2 class="kp-h2">5 · Candidatos para swing (CAN SLIM + Minervini)</h2>
     <p class="kp-intro">Universo: lista de seguimiento del panel (inspirada en el IBD 50). Filtro CAN SLIM (beneficios, catalizador, fuerza relativa, volumen y base válida) y después la lupa de Minervini: Trend Template, patrón de contracción de volatilidad (VCP), línea RS y fuerza del grupo. <b data-draw="ncands" data-source="resumen_cands" data-field="total" data-row="0">—</b> candidatos, <b data-draw="nzone" data-source="resumen_cands" data-field="accionables" data-row="0">—</b> en zona de compra o a menos de 5% del pivot.</p>
     <p class="kp-warn" data-draw="mwarn" hidden>Con el mercado sin tendencia confirmada (la M de CAN SLIM) ninguna convicción pasa de <b>Media</b>: entra con media posición y solo si la ruptura llega con volumen.</p>
     <form class="kp-calc" id="calculadora">
@@ -131,7 +139,7 @@
   </section>
 
   <section id="diario" class="kp-section">
-    <h2 class="kp-h2">5 · Diario de operaciones</h2>
+    <h2 class="kp-h2">6 · Diario de operaciones</h2>
     <p class="kp-intro">Apunta cada operación para medir tu sistema: % de aciertos, ganancia media frente a pérdida media en múltiplos de R y esperanza por operación. Se guarda solo en tu navegador: nadie más lo ve y no se sube a ningún sitio. <button type="button" class="kp-btn" id="kp-jexport">Descargar CSV</button></p>
     <div class="kp-kpis" data-draw="jstats" data-source="diario_stats"></div>
     <form class="kp-jform" id="kp-jform">
@@ -171,6 +179,10 @@
       <dt>Resultados</dt><dd>Si la empresa presenta resultados en menos de 21 días, la convicción baja un nivel: un gap tras resultados puede saltar el stop.</dd>
       <dt>Pivot, zona de compra y stop</dt><dd>Pivot = máximo intradía de la base (o del asa) más 0,10 $. La ruptura vale si cierra por encima con volumen al menos un 40% superior a su media de 50 sesiones. Se compra entre el pivot y un 5% por encima. Stop inicial un 7% bajo el pivot. Objetivos: 2R y 3R (dos y tres veces el riesgo por acción) y el +20% de O'Neil.</dd>
       <dt>Convicción 2.0</dt><dd>Nota de 0 a 100: 40% la puntuación CAN SLIM (BPA, ventas, catalizador, fuerza relativa, tendencia, base, cercanía al pivot y volumen), hasta 25 por el Trend Template (proporcional a las condiciones cumplidas), 15 por VCP válido (7 si está en formación), hasta 10 por el grupo y 10 si la línea RS está en máximos. A ≥75, B 55–74, C &lt;55. Si no cumple la C de CAN SLIM (BPA &lt;25% o ventas &lt;10%) la nota máxima es B. La convicción final es A = Alta, B = Media, C = Baja, y se ajusta: con el mercado sin tendencia confirmada la máxima es Media, una acción extendida baja un nivel y una que no cumple el Trend Template también.</dd>
+      <dt>Escáner: RS Rating</dt><dd>Rentabilidad ponderada de cada acción (40% el último trimestre y 20% cada uno de los tres anteriores) convertida en percentil frente a todo el universo líquido: 99 = más fuerte que el 99% del mercado. Es el equivalente al RS Rating de IBD.</dd>
+      <dt>Escáner: base y pivot automáticos</dt><dd>La base empieza en el máximo de las últimas 26 semanas (sin contar las 3 últimas sesiones). Pivot = ese máximo + 0,10 $. Base válida: al menos 5 semanas y como mucho un 35% de profundidad; de 3 a 5 semanas es una base corta. Son orientativos: confírmalos en el gráfico antes de operar.</dd>
+      <dt>Escáner: volumen al alza/a la baja</dt><dd>Volumen de los días que sube dividido entre el de los días que baja en las últimas 50 sesiones. Por encima de 1,2 indica acumulación institucional; por debajo de 0,9, distribución.</dd>
+      <dt>Escáner: puntos</dt><dd>0,35 × RS Rating + base (15 válida, 5 corta) + VCP (15 válido, 7 en formación) + cercanía al pivot (15 a ±5%, 8 entre −10% y −5%) + BPA trimestral (12 si ≥25%, 6 si ≥10%) + ventas (8 si ≥20%, 4 si ≥10%). Máximo 100.</dd>
       <dt>Diario</dt><dd>R de cada operación = (salida − entrada) ÷ (entrada − stop). Esperanza = media de R de todas las cerradas; positiva significa que el sistema gana dinero a largo plazo.</dd>
     </dl>
     <p class="kp-note">Precios de Yahoo Finance (vía yfinance), miembros de los índices de Wikipedia, fundamentales de las notas de resultados de cada empresa. Se recalcula cada día laborable tras el cierre de EE. UU. y de nuevo por la mañana (para recoger el volumen definitivo). Herramienta educativa: no es asesoramiento de inversión.</p>
@@ -183,6 +195,7 @@
 <script src="app.js"></script>
 <script src="cands.js"></script>
 <script src="sectores.js"></script>
+<script src="scanner.js"></script>
 <script src="diario.js"></script>
 <script src="main.js"></script>
 </body>

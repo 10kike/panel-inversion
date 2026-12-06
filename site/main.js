@@ -26,5 +26,5 @@
   });
 
   dash.load(["market", "dist_days", "gauge", "breadth", "indices", "indices_weekly", "ytd_base", "sectors",
-    "industries", "candidates", "precios", "precios_sem", "agenda", "status"]);
+    "industries", "candidates", "precios", "precios_sem", "agenda", "status", "scanner", "scanner_summary", "scanner_prices"]);
 })();
