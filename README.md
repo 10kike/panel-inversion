@@ -5,8 +5,9 @@ Panel de swing trading con filosofía **CAN SLIM** (William O'Neil) y **SEPA** (
 1. **Lectura del mercado**: días de distribución (25 sesiones), intento de rally y FTD, aguja 0–100 y amplitud del S&P 500 y del Nasdaq 100.
 2. **Índices principales** en base 100 (1M a 3A) y tabla de rentabilidades.
 3. **Sectores e industrias**: rotación de los 11 sectores y ranking de subindustrias.
-4. **Candidatos**: pivot, zona de compra, stop, objetivos en R, calculadora de tamaño, Trend Template, VCP, línea RS, grupo y convicción 2.0, con velas 3M/6M/1A.
-5. **Diario de operaciones** (se guarda en el navegador de cada visitante).
+4. **Escáner de todo el mercado de EE. UU.**: RS Rating 1–99, Trend Template, base, pivot y VCP automáticos, crecimiento del BPA y ventas.
+5. **Candidatos**: pivot, zona de compra, stop, objetivos en R, calculadora de tamaño, Trend Template, VCP, línea RS, grupo y convicción 2.0, con velas 3M/6M/1A.
+6. **Diario de operaciones** (se guarda en el navegador de cada visitante).
 
 Web: https://10kike.github.io/panel-inversion/
 
@@ -24,6 +25,8 @@ También se puede lanzar a mano: pestaña **Actions → Actualizar panel → Run
 
 - `config/candidates.json`: la lista de candidatos (ticker, inicio de la base, máximo de la base para el pivot y fundamentales del último trimestre).
 - `config/agenda.json`: eventos macro (Fed, IPC…).
+
+`pipeline/scanner.py` rehace cada día el escáner (el universo de acciones líquidas se renueva cada semana).
 
 Todo lo demás (precios, distribución, amplitud, sectores, industrias, Trend Template, VCP, RS, convicción) se calcula solo con `pipeline/update.py`.
 
