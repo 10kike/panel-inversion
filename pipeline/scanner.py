@@ -165,27 +165,117 @@ def analyse(tk, df, rs_rating, as_of):
                 vol_ratio=round(float(v.iloc[-1]) / avg50v, 2) if avg50v else None)
 
 
-def fundamentals(row):
-    tk = row["ticker"]
-    info = {}
-    for attempt in range(2):
+SEC_UA = {"User-Agent": "panel-inversion 10kike@users.noreply.github.com", "Accept-Encoding": "gzip, deflate"}
+_SEC = {}
+
+
+def sec_cik_map():
+    if "map" not in _SEC:
         try:
-            info = yf.Ticker(tk).info or {}
-            break
-        except Exception:  # noqa: BLE001
-            time.sleep(2)
-    g = lambda k: info.get(k)
-    eq, rg = g("earningsQuarterlyGrowth"), g("revenueGrowth")
-    ts = g("earningsTimestampStart") or g("earningsTimestamp")
-    ne = datetime.fromtimestamp(ts, tz=timezone.utc).date().isoformat() if isinstance(ts, (int, float)) else None
-    row.update(company=(g("shortName") or g("longName") or row.get("company") or tk)[:48],
-               sector=g("sector") or "—", industry=g("industry") or "—",
-               mcap=round(g("marketCap") / 1e9, 2) if g("marketCap") else None,
-               eps_q=round(eq * 100) if isinstance(eq, (int, float)) else None,
-               sales_q=round(rg * 100) if isinstance(rg, (int, float)) else None,
-               roe=round(g("returnOnEquity") * 100) if isinstance(g("returnOnEquity"), (int, float)) else None,
-               next_earnings=ne)
+            j = requests.get("https://www.sec.gov/files/company_tickers.json", headers=SEC_UA, timeout=30).json()
+            _SEC["map"] = {v["ticker"].upper().replace(".", "-"): int(v["cik_str"]) for v in j.values()}
+        except Exception as e:  # noqa: BLE001
+            U.log("  SEC: no se pudo leer la tabla de tickers:", e)
+            _SEC["map"] = {}
+    return _SEC["map"]
+
+
+def _quarterly(facts, tags, unit):
+    """Serie trimestral {(año, trimestre): valor} a partir de los 'frames' CYaaaaQn; deriva el Q4 de FY − 9 meses."""
+    best = None
+    for tag in tags:
+        f = facts.get(tag, {}).get("units", {}).get(unit)
+        if not f:
+            continue
+        q, fy = {}, {}
+        for e in f:
+            fr = e.get("frame", "")
+            if fr.startswith("CY") and len(fr) == 8 and fr[6] == "Q":
+                q[(int(fr[2:6]), int(fr[7]))] = e["val"]
+            elif fr.startswith("CY") and len(fr) == 6:
+                fy[int(fr[2:6])] = e["val"]
+        for y, v in fy.items():
+            if (y, 4) not in q and all((y, k) in q for k in (1, 2, 3)):
+                q[(y, 4)] = v - q[(y, 1)] - q[(y, 2)] - q[(y, 3)]
+        if q and (best is None or max(q) > max(best)):
+            best = q
+    return best or {}
+
+
+def _growth(series):
+    if not series:
+        return None, None
+    last = max(series)
+    prev = (last[0] - 1, last[1])
+    if prev not in series or series[prev] is None:
+        return None, f"{last[0]}T{last[1]}"
+    a, b = series[last], series[prev]
+    if b <= 0:
+        return (None if a <= 0 else 999), f"{last[0]}T{last[1]}"
+    return round((a / b - 1) * 100), f"{last[0]}T{last[1]}"
+
+
+def fundamentals(row):
+    """Crecimiento trimestral de BPA y ventas (SEC EDGAR), sector SIC y capitalización aproximada."""
+    tk = row["ticker"]
+    row.update(sector="—", industry="—", mcap=None, eps_q=None, sales_q=None, roe=None, next_earnings=None, fq=None)
+    cik = sec_cik_map().get(tk)
+    if not cik:
+        row["fund_note"] = "sin datos en la SEC (empresa extranjera o sin ficha)"
+        return row
+    try:
+        cf = requests.get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json", headers=SEC_UA, timeout=30).json()
+        g = cf.get("facts", {}).get("us-gaap", {})
+        eps = _quarterly(g, ["EarningsPerShareDiluted", "EarningsPerShareBasic"], "USD/shares")
+        rev = _quarterly(g, ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax",
+                             "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet"], "USD")
+        row["eps_q"], q1 = _growth(eps)
+        row["sales_q"], q2 = _growth(rev)
+        row["fq"] = q1 or q2
+        sh = cf.get("facts", {}).get("dei", {}).get("EntityCommonStockSharesOutstanding", {}).get("units", {}).get("shares")
+        if sh:
+            row["mcap"] = round(sorted(sh, key=lambda e: e.get("end", ""))[-1]["val"] * row["close"] / 1e9, 2)
+        time.sleep(0.12)
+        sub = requests.get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json", headers=SEC_UA, timeout=30).json()
+        row["industry"] = (sub.get("sicDescription") or "—").title()
+        row["sector"] = SIC_SECTOR(sub.get("sic"))
+        time.sleep(0.12)
+    except Exception as e:  # noqa: BLE001
+        row["fund_note"] = f"error SEC: {str(e)[:60]}"
     return row
+
+
+def SIC_SECTOR(sic):
+    try:
+        n = int(sic)
+    except Exception:  # noqa: BLE001
+        return "—"
+    for lo, hi, name in [(100, 999, "Agricultura"), (1300, 1399, "Energía"), (1000, 1499, "Minería"), (1500, 1799, "Construcción"),
+                         (2000, 2099, "Consumo básico"), (2830, 2836, "Salud"), (2800, 2899, "Materiales"), (2900, 2999, "Energía"),
+                         (3570, 3579, "Tecnología"), (3600, 3699, "Tecnología"), (3800, 3899, "Salud"), (2000, 3999, "Industria"),
+                         (4000, 4799, "Transporte"), (4800, 4899, "Comunicaciones"), (4900, 4999, "Utilities"),
+                         (5000, 5999, "Consumo"), (6000, 6799, "Financiero"), (7370, 7379, "Tecnología"),
+                         (8000, 8099, "Salud"), (7000, 8999, "Servicios")]:
+        if lo <= n <= hi:
+            return name
+    return "—"
+
+
+def earnings_dates(rows, limit=80):
+    """Fecha de resultados (Yahoo) solo para las primeras; si Yahoo bloquea, se deja en blanco."""
+    fails = 0
+    for r in rows[:limit]:
+        if fails >= 5:
+            break
+        try:
+            cal = yf.Ticker(r["ticker"]).calendar
+            d = cal.get("Earnings Date") if isinstance(cal, dict) else None
+            if d:
+                d = d[0] if isinstance(d, (list, tuple)) else d
+                r["next_earnings"] = pd.Timestamp(d).strftime("%Y-%m-%d")
+            fails = 0
+        except Exception:  # noqa: BLE001
+            fails += 1
 
 
 def setup_score(r):
@@ -233,12 +323,13 @@ def main():
     tt_count = sum(1 for tk in perf if _tt_only(px[tk], rs[tk], as_of))
     U.log(f"  {len(perf)} con historia suficiente · {tt_count} cumplen el Trend Template · {len(rows)} con RS ≥ {MIN_RS}")
 
-    U.log(f"Escáner 4/5 Fundamentales de {len(rows)} finalistas")
-    for i, r in enumerate(rows):
+    U.log(f"Escáner 4/5 Fundamentales de {len(rows)} finalistas (SEC EDGAR)")
+    for r in rows:
         fundamentals(r)
-        if i % 25 == 24:
-            time.sleep(1)
+    U.log(f"  con BPA: {sum(1 for r in rows if r['eps_q'] is not None)} · con ventas: {sum(1 for r in rows if r['sales_q'] is not None)}")
     rows = [r for r in rows if r.get("mcap") is None or r["mcap"] * 1e9 >= MIN_MCAP]
+    rows.sort(key=lambda r: -r["rs_rating"])
+    earnings_dates(rows)
     today = as_of.date()
     for r in rows:
         r["score"] = setup_score(r)
