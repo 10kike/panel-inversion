@@ -325,6 +325,52 @@ def _num(x):
         return None
 
 
+def _devalue(data):
+    """Reconstruye el formato compacto de SvelteKit (cada valor es un índice dentro de una lista plana)."""
+    memo = {}
+
+    def h(i):
+        if not isinstance(i, int) or i < 0:
+            return None
+        if i in memo:
+            return memo[i]
+        v = data[i]
+        if isinstance(v, dict):
+            out = {}
+            memo[i] = out
+            for k, j in v.items():
+                out[k] = h(j)
+            return out
+        if isinstance(v, list):
+            if v and isinstance(v[0], str):
+                return v[1] if len(v) > 1 and v[0] == "Date" else None
+            out = []
+            memo[i] = out
+            out.extend(h(j) for j in v)
+            return out
+        return v
+    return h(0)
+
+
+def _find_cols(obj, depth=0):
+    """Busca el diccionario de columnas paralelas que contiene datekey y epsdil o revenue."""
+    if depth > 8:
+        return None
+    if isinstance(obj, dict):
+        if "datekey" in obj and ("epsdil" in obj or "revenue" in obj):
+            return obj
+        for v in obj.values():
+            r = _find_cols(v, depth + 1)
+            if r is not None:
+                return r
+    elif isinstance(obj, list):
+        for v in obj:
+            r = _find_cols(v, depth + 1)
+            if r is not None:
+                return r
+    return None
+
+
 def _sa_quarters(tk):
     """BPA diluido, ventas y acciones por trimestre fiscal (stockanalysis.com, hasta 5 años).
 
@@ -332,55 +378,57 @@ def _sa_quarters(tk):
     """
     if FAILS["sa"] >= MAX_FAILS:
         raise RuntimeError("stockanalysis.com no responde")
-    url = f"https://stockanalysis.com/stocks/{tk.lower().replace('-', '.')}/financials/?p=quarterly"
+    url = f"https://stockanalysis.com/stocks/{tk.lower().replace('-', '.')}/financials/__data.json?p=quarterly"
     try:
-        resp = _http_get(url, {"Accept": "text/html,application/xhtml+xml", "Accept-Language": "en-US,en;q=0.9"})
+        resp = _http_get(url, {"Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9"})
         if resp.status_code != 200:
             raise RuntimeError(f"HTTP {resp.status_code}")
-        tables = pd.read_html(io.StringIO(resp.text), flavor="lxml")
+        j = resp.json()
+        cols = None
+        for node in j.get("nodes") or []:
+            if isinstance(node, dict) and isinstance(node.get("data"), list) and node["data"]:
+                cols = _find_cols(_devalue(node["data"]))
+                if cols is not None:
+                    break
+        if cols is None:
+            raise RuntimeError("sin columnas de datos")
     except Exception:
         FAILS["sa"] += 1
         raise
-    import re
-    for t in tables:
-        cols = [" ".join(map(str, c)) if isinstance(c, tuple) else str(c) for c in t.columns]
-        keys = {}
-        for i, c in enumerate(cols):
-            m = re.search("Q([1-4])[ ]*(?:FY)?[ ]*([0-9]{4})", c)
-            if m:
-                keys[i] = (int(m.group(2)), int(m.group(1)))
-        if len(keys) < 2:
+    fq, fy, dk = cols.get("fiscalQuarter") or [], cols.get("fiscalYear") or [], cols.get("datekey") or []
+    keys = []
+    for i in range(len(dk)):
+        try:
+            q = int(str(fq[i]).upper().replace("Q", "").strip())
+            y = int(str(fy[i]).strip()[:4])
+        except (ValueError, IndexError, TypeError):
+            keys.append(None)
             continue
-        labels = {}
-        for i, k in keys.items():
-            d = re.search("([A-Z][a-z]{2}) ([0-9]{1,2}), ([0-9]{4})", cols[i])
-            if d:
-                mi = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].index(d.group(1))
-                labels[k] = f"{MESES[mi]}-{d.group(3)[2:]}"
-            else:
-                labels[k] = f"T{k[1]} FY{k[0]}"
-        out = {"eps": {}, "rev": {}, "shares": {}, "label": labels}
-        for _, r in t.iterrows():
-            name = str(r.iloc[0]).strip().lower()
-            if name.startswith("eps") and "growth" not in name and ("diluted" in name or not out["eps"]):
-                tgt = "eps"
-            elif name == "revenue" or name == "total revenue":
-                tgt = "rev"
-            elif name.startswith("shares outstanding") and ("diluted" in name or not out["shares"]):
-                tgt = "shares"
-            else:
-                continue
-            vals = {}
-            for i, k in keys.items():
-                v = _num(r.iloc[i])
+        keys.append((y, q) if 1 <= q <= 4 else None)
+    labels = {}
+    for i, k in enumerate(keys):
+        if k is None:
+            continue
+        d = str(dk[i])
+        labels[k] = f"{MESES[int(d[5:7]) - 1]}-{d[2:4]}" if len(d) >= 7 and d[4] == "-" and d[5:7].isdigit() else f"T{k[1]} FY{k[0]}"
+    sh_key = next((k for k in cols if k.startswith("shares") and "dil" in k), None) or next((k for k in cols if k.startswith("shares")), None)
+
+    def series(name):
+        vals = cols.get(name) or []
+        out = {}
+        for i, k in enumerate(keys):
+            if k is not None and i < len(vals):
+                v = _num(vals[i]) if vals[i] is not None else None
                 if v is not None:
-                    vals[k] = v
-            out[tgt] = vals
-        if out["eps"] or out["rev"]:
-            FAILS["sa"] = 0
-            return out
-    FAILS["sa"] += 1
-    raise RuntimeError("tabla trimestral no encontrada")
+                    out[k] = v
+        return out
+    out = {"eps": series("epsdil") or series("eps"), "rev": series("revenue"), "shares": series(sh_key) if sh_key else {},
+           "label": labels}
+    if not out["eps"] and not out["rev"]:
+        FAILS["sa"] += 1
+        raise RuntimeError(f"columnas sin datos: {', '.join(list(cols)[:8])}")
+    FAILS["sa"] = 0
+    return out
 
 
 def _fiscal_years(series):
@@ -663,8 +711,10 @@ def main():
     U.log(f"  series de Yahoo recibidas: {TYPES_SEEN}")
     n_eps = sum(1 for r in rows if r['eps_q'] is not None)
     U.log(f"  con BPA: {n_eps} · con ventas: {sum(1 for r in rows if r['sales_q'] is not None)}")
-    if rows and n_eps < len(rows) * 0.3:
-        U.WARN.append(f"BPA disponible solo para {n_eps} de {len(rows)} finalistas. "
+    n_sa = sum(1 for r in rows if "stockanalysis" not in (r.get("fund_note") or ""))
+    U.log(f"  con datos de stockanalysis.com: {n_sa}")
+    if rows and (n_eps < len(rows) * 0.3 or n_sa < len(rows) * 0.5):
+        U.WARN.append(f"BPA disponible para {n_eps} de {len(rows)} finalistas (historia larga de stockanalysis.com: {n_sa}). "
                       f"Primer error de stockanalysis.com: {SA_ERR[0] if SA_ERR else 'ninguno'}")
     for r in rows:
         if r.get("mcap") is None and r.get("mcap_nq"):
