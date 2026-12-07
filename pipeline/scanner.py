@@ -4,9 +4,10 @@
 2. Liquidez (se renueva cada semana): precio >= 10 $ y volumen medio >= 5 M$/día.
 3. RS Rating 1-99 (percentil de la rentabilidad ponderada 40/20/20/20 frente a todo el universo líquido).
 4. Filtro: Trend Template completo (RS Rating >= 70 como 8.º criterio), RS Rating >= 80 y a <= 25% del máximo de 52 semanas.
-5. Base, pivot, VCP y volumen de acumulación de cada finalista; fundamentales (Yahoo) y capitalización >= 500 M$.
+5. Base, pivot, VCP y volumen de cada finalista; capitalización >= 500 M$.
+6. Ficha CAN SLIM: BPA y ventas trimestrales y anuales, ROE y acciones (Yahoo), institucionales (nasdaq.com) y mercado.
 
-Escribe site/data/scanner.json, scanner_summary.json y scanner_prices.json.
+Escribe site/data/scanner.json, scanner_summary.json, scanner_prices.json y scanner_groups.json.
 """
 from __future__ import annotations
 
@@ -198,6 +199,15 @@ def analyse(tk, df, rs_rating, as_of):
     dec = len(contr) >= 2 and all(y < x + 1.5 for x, y in zip(contr, contr[1:])) and contr[-1] < contr[0]
     vcp = ("VCP válido" if dec and contr[-1] <= 10 and dry < 0.6 else
            "VCP en formación" if len(contr) >= 2 and contr[-1] < contr[0] else "Sin VCP")
+    # día de ruptura del pivot en las últimas 10 sesiones y su volumen
+    bo_date, bo_vol = None, None
+    if base_len >= 15:
+        last10 = df.iloc[-11:]
+        for i in range(len(last10) - 1, 0, -1):
+            if last10["close"].iloc[i] > pivot >= last10["close"].iloc[i - 1]:
+                bo_date = last10.index[i].strftime("%Y-%m-%d")
+                bo_vol = round(float(last10["volume"].iloc[i]) / avg50v, 2) if avg50v else None
+                break
     d50 = df.iloc[-50:]
     up = d50["close"] > d50["close"].shift(1)
     ud = float(d50["volume"][up].sum() / max(1.0, d50["volume"][~up].sum()))
@@ -208,144 +218,220 @@ def analyse(tk, df, rs_rating, as_of):
                 vcp_contractions=" → ".join(f"{x:.0f}%" for x in contr) if contr else "—", vol_dry=round(dry, 2),
                 ud_ratio=round(ud, 2), avg_dollar_vol=round(float((d50["close"] * d50["volume"]).mean()) / 1e6, 1),
                 vs_ma50=round((close / ma50 - 1) * 100, 1), chg_day=round((close / c.iloc[-2] - 1) * 100, 2),
-                vol_ratio=round(float(v.iloc[-1]) / avg50v, 2) if avg50v else None)
+                vol_ratio=round(float(v.iloc[-1]) / avg50v, 2) if avg50v else None,
+                breakout_date=bo_date, breakout_vol=bo_vol, near_high=bool(close >= hi52 * 0.97))
 
 
-SEC_UA = {"User-Agent": os.environ.get("SEC_USER_AGENT") or "Panel Inversion KIKE 10kike@users.noreply.github.com",
-          "Accept-Encoding": "gzip, deflate", "Accept": "application/json"}
-_SEC = {}
-
-
-def sec_cik_map():
-    if "map" not in _SEC:
-        try:
-            resp = requests.get("https://www.sec.gov/files/company_tickers.json", headers=SEC_UA, timeout=30)
-            if resp.status_code != 200:
-                U.log(f"  SEC respondió {resp.status_code}: {resp.text[:200]!r}")
-            j = resp.json()
-            _SEC["map"] = {v["ticker"].upper().replace(".", "-"): int(v["cik_str"]) for v in j.values()}
-        except Exception as e:  # noqa: BLE001
-            U.log("  SEC: no se pudo leer la tabla de tickers:", e)
-            U.WARN.append("SEC EDGAR no respondió; crecimiento tomado de Yahoo.")
-            _SEC["map"] = {}
-    return _SEC["map"]
-
-
-def _quarterly(facts, tags, unit):
-    """Serie trimestral {(año, trimestre): valor} a partir de los 'frames' CYaaaaQn; deriva el Q4 de FY − 9 meses."""
-    best = None
-    for tag in tags:
-        f = facts.get(tag, {}).get("units", {}).get(unit)
-        if not f:
-            continue
-        q, fy = {}, {}
-        for e in f:
-            fr = e.get("frame", "")
-            if fr.startswith("CY") and len(fr) == 8 and fr[6] == "Q":
-                q[(int(fr[2:6]), int(fr[7]))] = e["val"]
-            elif fr.startswith("CY") and len(fr) == 6:
-                fy[int(fr[2:6])] = e["val"]
-        for y, v in fy.items():
-            if (y, 4) not in q and all((y, k) in q for k in (1, 2, 3)):
-                q[(y, 4)] = v - q[(y, 1)] - q[(y, 2)] - q[(y, 3)]
-        if q and (best is None or max(q) > max(best)):
-            best = q
-    return best or {}
-
-
-def _growth(series):
-    if not series:
-        return None, None
-    last = max(series)
-    prev = (last[0] - 1, last[1])
-    if prev not in series or series[prev] is None:
-        return None, f"{last[0]}T{last[1]}"
-    a, b = series[last], series[prev]
-    if b <= 0:
-        return (None if a <= 0 else 999), f"{last[0]}T{last[1]}"
-    return round((a / b - 1) * 100), f"{last[0]}T{last[1]}"
-
-
-def _yahoo_series(tk):
-    """BPA y ventas trimestrales del endpoint de series de Yahoo (no requiere sesión)."""
+def _http_get(url, headers=None):
     try:
         from curl_cffi import requests as creq  # incluido con yfinance; imita a un navegador
-        get = lambda u: creq.get(u, impersonate="chrome", timeout=30)
-    except Exception:  # noqa: BLE001
-        get = lambda u: requests.get(u, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+        return creq.get(url, headers=headers, impersonate="chrome", timeout=30)
+    except ImportError:
+        return requests.get(url, headers={**(headers or {}), "User-Agent": "Mozilla/5.0"}, timeout=30)
+
+
+YF_TYPES = ["quarterlyDilutedEPS", "quarterlyBasicEPS", "quarterlyTotalRevenue", "quarterlyDilutedAverageShares",
+            "annualDilutedEPS", "annualBasicEPS", "annualTotalRevenue", "annualNetIncome", "annualStockholdersEquity"]
+
+
+def _yahoo_fund(tk):
+    """Series trimestrales y anuales de Yahoo (endpoint de series, no requiere sesión)."""
     now = int(time.time())
     url = (f"https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{tk}?symbol={tk}"
-           f"&type=quarterlyDilutedEPS,quarterlyBasicEPS,quarterlyTotalRevenue&period1={now - 3 * 365 * 86400}&period2={now}")
-    j = get(url).json()
+           f"&type={','.join(YF_TYPES)}&period1={now - 6 * 365 * 86400}&period2={now}")
+    j = _http_get(url).json()
     out = {}
     for res in j.get("timeseries", {}).get("result", []):
         typ = (res.get("meta", {}).get("type") or [None])[0]
+        if not typ:
+            continue
         pts = {}
         for e in res.get(typ) or []:
             if e and e.get("reportedValue"):
                 d = date.fromisoformat(e["asOfDate"])
-                pts[(d.year, (d.month - 1) // 3 + 1)] = e["reportedValue"]["raw"]
+                key = (d.year, (d.month - 1) // 3 + 1) if typ.startswith("quarterly") else d.year
+                pts[key] = e["reportedValue"]["raw"]
         if pts:
             out[typ] = pts
-    eps = out.get("quarterlyDilutedEPS") or out.get("quarterlyBasicEPS") or {}
-    return eps, out.get("quarterlyTotalRevenue", {})
+    return out
+
+
+def _yoy_list(series, n=3):
+    """Crecimiento interanual de los n últimos trimestres (el más reciente primero)."""
+    out = []
+    for k in sorted(series, reverse=True)[:n]:
+        prev = (k[0] - 1, k[1])
+        if prev not in series:
+            break
+        a, b = series[k], series[prev]
+        g = (None if a <= 0 else 999) if b <= 0 else round((a / b - 1) * 100)
+        out.append({"q": f"{k[0]}T{k[1]}", "g": g})
+    return out
+
+
+def _annual_growth(series, n=3):
+    out = []
+    for y in sorted(series, reverse=True)[:n]:
+        if y - 1 not in series:
+            break
+        a, b = series[y], series[y - 1]
+        out.append({"y": y, "g": (None if a <= 0 else 999) if b <= 0 else round((a / b - 1) * 100)})
+    return out
+
+
+def _growth(series):
+    """Crecimiento del último trimestre frente al mismo del año anterior."""
+    lst = _yoy_list(series, 1)
+    return (lst[0]["g"], lst[0]["q"]) if lst else (None, None)
 
 
 def fundamentals(row):
-    """Crecimiento trimestral de BPA y ventas (SEC EDGAR), sector SIC y capitalización aproximada."""
+    """C y A de CAN SLIM: BPA y ventas trimestrales (3 trimestres a/a), BPA anual, ROE y acciones en circulación."""
     tk = row["ticker"]
-    row.update(sector="—", industry="—", mcap=None, eps_q=None, sales_q=None, roe=None, next_earnings=None, fq=None)
-    cik = sec_cik_map().get(tk)
-    if not cik:
-        try:
-            eps, rev = _yahoo_series(tk)
-            row["eps_q"], q1 = _growth(eps)
-            row["sales_q"], q2 = _growth(rev)
-            row["fq"] = q1 or q2
-            row["fund_src"] = "Yahoo"
-            if row["eps_q"] is None and row["sales_q"] is None:
-                row["fund_note"] = "sin datos trimestrales"
-        except Exception as e:  # noqa: BLE001
-            row["fund_note"] = f"sin datos ({str(e)[:50]})"
-        time.sleep(0.15)
-        return row
-    row["fund_src"] = "SEC"
+    row.update(eps_q=None, sales_q=None, roe=None, next_earnings=None, fq=None, eps_hist=[], sales_hist=[],
+               eps_annual=[], eps_accel=False, sales_accel=False, shares_chg=None)
     try:
-        cf = requests.get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json", headers=SEC_UA, timeout=30).json()
-        g = cf.get("facts", {}).get("us-gaap", {})
-        eps = _quarterly(g, ["EarningsPerShareDiluted", "EarningsPerShareBasic"], "USD/shares")
-        rev = _quarterly(g, ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax",
-                             "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet"], "USD")
-        row["eps_q"], q1 = _growth(eps)
-        row["sales_q"], q2 = _growth(rev)
-        row["fq"] = q1 or q2
-        sh = cf.get("facts", {}).get("dei", {}).get("EntityCommonStockSharesOutstanding", {}).get("units", {}).get("shares")
-        if sh:
-            row["mcap"] = round(sorted(sh, key=lambda e: e.get("end", ""))[-1]["val"] * row["close"] / 1e9, 2)
-        time.sleep(0.12)
-        sub = requests.get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json", headers=SEC_UA, timeout=30).json()
-        row["industry"] = (sub.get("sicDescription") or "—").title()
-        row["sector"] = SIC_SECTOR(sub.get("sic"))
-        time.sleep(0.12)
+        f = _yahoo_fund(tk)
     except Exception as e:  # noqa: BLE001
-        row["fund_note"] = f"error SEC: {str(e)[:60]}"
+        row["fund_note"] = f"sin datos ({str(e)[:50]})"
+        return row
+    eps = f.get("quarterlyDilutedEPS") or f.get("quarterlyBasicEPS") or {}
+    rev = f.get("quarterlyTotalRevenue", {})
+    eh, sh = _yoy_list(eps), _yoy_list(rev)
+    row["eps_hist"], row["sales_hist"] = eh, sh
+    if eh:
+        row["eps_q"], row["fq"] = eh[0]["g"], eh[0]["q"]
+    if sh:
+        row["sales_q"] = sh[0]["g"]
+        row["fq"] = row["fq"] or sh[0]["q"]
+
+    def acc(h):
+        gs = [x["g"] for x in h]
+        return len(gs) >= 2 and all(g is not None for g in gs) and all(gs[i] > gs[i + 1] for i in range(len(gs) - 1))
+    row["eps_accel"], row["sales_accel"] = acc(eh), acc(sh)
+    ae = f.get("annualDilutedEPS") or f.get("annualBasicEPS") or {}
+    row["eps_annual"] = _annual_growth(ae)
+    ni, eq = f.get("annualNetIncome", {}), f.get("annualStockholdersEquity", {})
+    if ni and eq:
+        y = max(ni)
+        e1, e0 = eq.get(y), eq.get(y - 1)
+        base = (e1 + e0) / 2 if e1 and e0 else e1
+        if base and base > 0:
+            row["roe"] = round(ni[y] / base * 100)
+    shs = f.get("quarterlyDilutedAverageShares", {})
+    if len(shs) >= 5:
+        ks = sorted(shs)
+        row["shares_chg"] = round((shs[ks[-1]] / shs[ks[-5]] - 1) * 100, 1)
+    if not eh and not sh:
+        row["fund_note"] = "sin datos trimestrales"
+    time.sleep(0.12)
     return row
 
 
-def SIC_SECTOR(sic):
+def institutions(row):
+    """I de CAN SLIM: propiedad institucional y cambios de posiciones (nasdaq.com, último trimestre de informes 13F)."""
+    tk = row["ticker"]
+    row.update(inst_pct=None, inst_holders=None, inst_increased=None, inst_decreased=None, inst_new=None, inst_soldout=None)
     try:
-        n = int(sic)
-    except Exception:  # noqa: BLE001
-        return "—"
-    for lo, hi, name in [(100, 999, "Agricultura"), (1300, 1399, "Energía"), (1000, 1499, "Minería"), (1500, 1799, "Construcción"),
-                         (2000, 2099, "Consumo básico"), (2830, 2836, "Salud"), (2800, 2899, "Materiales"), (2900, 2999, "Energía"),
-                         (3570, 3579, "Tecnología"), (3600, 3699, "Tecnología"), (3800, 3899, "Salud"), (2000, 3999, "Industria"),
-                         (4000, 4799, "Transporte"), (4800, 4899, "Comunicaciones"), (4900, 4999, "Utilities"),
-                         (5000, 5999, "Consumo"), (6000, 6799, "Financiero"), (7370, 7379, "Tecnología"),
-                         (8000, 8099, "Salud"), (7000, 8999, "Servicios")]:
-        if lo <= n <= hi:
-            return name
-    return "—"
+        url = (f"https://api.nasdaq.com/api/company/{tk.replace('-', '.')}/institutional-holdings"
+               f"?limit=1&type=TOTAL&sortColumn=marketValue")
+        j = _http_get(url, {"Accept": "application/json, text/plain, */*", "Origin": "https://www.nasdaq.com",
+                            "Referer": "https://www.nasdaq.com/"}).json()
+        d = j.get("data") or {}
+
+        def num(x):
+            t = str(x).replace(",", "").replace("%", "").replace("$", "").strip()
+            return float(t) if t else float("nan")
+        osum = d.get("ownershipSummary") or {}
+        pct = (osum.get("SharesOutstandingPCT") or {}).get("value")
+        if pct not in (None, ""):
+            row["inst_pct"] = round(num(pct), 1)
+
+        def rows_of(block):
+            b = d.get(block) or {}
+            return (b.get("rows") or []) if isinstance(b, dict) else []
+        held = 0
+        for r in rows_of("activePositions") + rows_of("newSoldOutPositions"):
+            name = str(r.get("positions", "")).lower()
+            try:
+                h = int(num(r.get("holders")))
+            except Exception:  # noqa: BLE001
+                continue
+            if "increased" in name:
+                row["inst_increased"] = h
+            elif "decreased" in name:
+                row["inst_decreased"] = h
+            elif "held" in name:
+                held = h
+            elif "new" in name:
+                row["inst_new"] = h
+            elif "sold" in name:
+                row["inst_soldout"] = h
+        if row["inst_increased"] is not None:
+            row["inst_holders"] = (row["inst_increased"] or 0) + (row["inst_decreased"] or 0) + held
+    except Exception as e:  # noqa: BLE001
+        row["inst_note"] = f"sin datos ({str(e)[:40]})"
+    time.sleep(0.25)
+    return row
+
+
+def canslim(r, market_score):
+    """Veredicto por letra: 1 = cumple, 0,5 = a medias, 0 = no cumple, None = sin datos."""
+    v, why = {}, {}
+    e, sl = r.get("eps_q"), r.get("sales_q")
+    if e is None:
+        v["C"], why["C"] = None, "sin datos trimestrales"
+    else:
+        eok = e >= 25
+        sok = sl is not None and sl >= 20
+        v["C"] = 1 if eok and (sok or r.get("sales_accel")) else 0.5 if eok or (e >= 10 and r.get("eps_accel")) else 0
+        why["C"] = ("BPA " + ("acelerando" if r.get("eps_accel") else "sin aceleración") +
+                    ("; ventas " + ("≥ 20%" if sok else "< 20%") if sl is not None else "; ventas sin dato"))
+    ann, roe = r.get("eps_annual") or [], r.get("roe")
+    if not ann and roe is None:
+        v["A"], why["A"] = None, "sin datos anuales"
+    else:
+        gs = [x["g"] for x in ann if x["g"] is not None]
+        aok = (len(gs) >= 2 and all(g >= 25 for g in gs[:3])) or (len(gs) == 1 and gs[0] >= 25)
+        rok = roe is not None and roe >= 17
+        v["A"] = 1 if aok and rok else 0.5 if aok or rok else 0
+        why["A"] = ("BPA anual " + ("≥ 25%" if aok else "< 25% o irregular") + "; ROE " +
+                    (f"{roe}%" if roe is not None else "sin dato"))
+    st = r["status"]
+    if st == "En zona de compra":
+        v["N"] = 1 if (r.get("breakout_vol") or 0) >= 1.4 or r["vcp"] == "VCP válido" else 0.5
+        why["N"] = "rompiendo el pivot" + (f" con volumen {r['breakout_vol']}× la media" if r.get("breakout_vol") else "")
+    elif st == "Cerca de ruptura":
+        v["N"], why["N"] = 0.5, "a menos del 5% del pivot: aún no ha roto"
+    elif r.get("near_high"):
+        v["N"], why["N"] = 0.5, "en máximos, pero sin base reciente o ya extendida"
+    else:
+        v["N"], why["N"] = 0, "lejos del pivot y de máximos"
+    ud = r["ud_ratio"]
+    v["S"] = 1 if ud >= 1.2 and (r.get("vol_dry", 1) < 0.6 or (r.get("breakout_vol") or 0) >= 1.4) else 0.5 if ud >= 1.0 else 0
+    why["S"] = f"volumen alza/baja {ud}" + (f"; acciones en circulación {r['shares_chg']:+.1f}% en un año"
+                                            if r.get("shares_chg") is not None else "")
+    gpct = r["group_rank"] / r["group_total"] if r.get("group_rank") and r.get("group_total") else None
+    v["L"] = 1 if r["rs_rating"] >= 80 and gpct is not None and gpct <= 0.5 else 0.5
+    why["L"] = f"RS {r['rs_rating']}" + (f"; grupo #{r['group_rank']} de {r['group_total']}" if gpct is not None else "; grupo sin clasificar")
+    inc, dec = r.get("inst_increased"), r.get("inst_decreased")
+    if inc is None or dec is None:
+        v["I"], why["I"] = None, "sin datos de institucionales"
+    else:
+        more = inc > dec
+        net_new = (r.get("inst_new") or 0) >= (r.get("inst_soldout") or 0)
+        pct = r.get("inst_pct")
+        sane = pct is None or 10 <= pct <= 95
+        v["I"] = 1 if more and net_new and sane else 0.5 if more or net_new else 0
+        why["I"] = (f"{pct}% en manos de instituciones; " if pct is not None else "") + f"{inc} aumentan y {dec} reducen posición"
+    v["M"] = 1 if market_score >= 67 else 0.5 if market_score >= 34 else 0
+    why["M"] = f"aguja del mercado {market_score}/100"
+    stock = [v[k] for k in "CANSLI"]
+    r["cs"] = v
+    r["cs_why"] = why
+    r["cs_score"] = round(sum(x for x in stock if x is not None), 1)
+    r["cs_known"] = sum(1 for x in stock if x is not None)
+    return r
 
 
 def earnings_dates(rows, limit=80):
@@ -425,9 +511,10 @@ def main():
     tt_count = sum(1 for tk in perf if _tt_only(px[tk], rs[tk], as_of))
     U.log(f"  {len(perf)} con historia suficiente · {tt_count} cumplen el Trend Template · {len(rows)} con RS ≥ {MIN_RS}")
 
-    U.log(f"Escáner 4/5 Fundamentales de {len(rows)} finalistas (SEC EDGAR)")
+    U.log(f"Escáner 4/5 CAN SLIM de {len(rows)} finalistas (Yahoo y nasdaq.com)")
     for r in rows:
         fundamentals(r)
+        institutions(r)
     n_eps = sum(1 for r in rows if r['eps_q'] is not None)
     U.log(f"  con BPA: {n_eps} · con ventas: {sum(1 for r in rows if r['sales_q'] is not None)}")
     if rows and n_eps < len(rows) * 0.3:
@@ -443,7 +530,12 @@ def main():
     rows.sort(key=lambda r: -r["rs_rating"])
     earnings_dates(rows)
     today = as_of.date()
+    mk = U.load_json(os.path.join(U.OUT, "market.json"), {"rows": []}).get("rows", [])
+    market_score = min((m["score"] for m in mk), default=50)
+    U.log(f"  con institucionales: {sum(1 for r in rows if r.get('inst_increased') is not None)} · "
+          f"con BPA anual: {sum(1 for r in rows if r.get('eps_annual'))} · con ROE: {sum(1 for r in rows if r.get('roe') is not None)}")
     for r in rows:
+        canslim(r, market_score)
         r["score"] = setup_score(r)
         ne = r.get("next_earnings")
         r["earnings_days"] = (date.fromisoformat(ne) - today).days if ne else None
@@ -489,7 +581,7 @@ def main():
                     near_pivot=sum(1 for r in rows if -5 <= r["dist_pivot"] <= 5 and r["base_weeks"] >= 3),
                     new_today=sum(1 for r in rows if r["is_new"]), universe_date=uni["date"], warnings=U.WARN,
                     minutes=round((time.time() - t0) / 60, 1))]
-    src = f"Universo: Nasdaq Trader; precios: Yahoo Finance; crecimiento: SEC EDGAR o Yahoo; cierre del {as_of_s}"
+    src = f"Universo: Nasdaq Trader; precios y finanzas: Yahoo Finance; institucionales: nasdaq.com; cierre del {as_of_s}"
     U.write("scanner", rows, src)
     U.write("scanner_summary", summary, src)
     U.write("scanner_prices", prices, src)
