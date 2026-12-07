@@ -257,7 +257,8 @@ def _yahoo_series(tk, types, years):
 
 
 TYPES_SEEN = {}
-FAILS = {"yahoo": 0, "nasdaq": 0}
+FAILS = {"yahoo": 0, "nasdaq": 0, "sa": 0}
+SA_ERR = []
 MAX_FAILS = 15   # tras 15 fallos seguidos se deja de consultar esa fuente (evita que el proceso se alargue)
 
 
@@ -309,19 +310,131 @@ def _growth(series):
     return (lst[0]["g"], lst[0]["q"]) if lst else (None, None)
 
 
+MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+
+
+def _num(x):
+    t = str(x).replace(",", "").replace("$", "").replace("%", "").strip()
+    if t in ("", "-", "—", "nan", "None") or not any(ch.isdigit() for ch in t):
+        return None
+    if t.startswith("(") and t.endswith(")"):
+        t = "-" + t[1:-1]
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def _sa_quarters(tk):
+    """BPA diluido, ventas y acciones por trimestre fiscal (stockanalysis.com, hasta 5 años).
+
+    Devuelve {"eps": {(año_fiscal, trimestre): valor}, "rev": {...}, "shares": {...}, "label": {(af, t): "oct-26"}}.
+    """
+    if FAILS["sa"] >= MAX_FAILS:
+        raise RuntimeError("stockanalysis.com no responde")
+    url = f"https://stockanalysis.com/stocks/{tk.lower().replace('-', '.')}/financials/?p=quarterly"
+    try:
+        resp = _http_get(url, {"Accept": "text/html,application/xhtml+xml", "Accept-Language": "en-US,en;q=0.9"})
+        if resp.status_code != 200:
+            raise RuntimeError(f"HTTP {resp.status_code}")
+        tables = pd.read_html(io.StringIO(resp.text), flavor="lxml")
+    except Exception:
+        FAILS["sa"] += 1
+        raise
+    import re
+    for t in tables:
+        cols = [" ".join(map(str, c)) if isinstance(c, tuple) else str(c) for c in t.columns]
+        keys = {}
+        for i, c in enumerate(cols):
+            m = re.search("Q([1-4])[ ]*(?:FY)?[ ]*([0-9]{4})", c)
+            if m:
+                keys[i] = (int(m.group(2)), int(m.group(1)))
+        if len(keys) < 2:
+            continue
+        labels = {}
+        for i, k in keys.items():
+            d = re.search("([A-Z][a-z]{2}) ([0-9]{1,2}), ([0-9]{4})", cols[i])
+            if d:
+                mi = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].index(d.group(1))
+                labels[k] = f"{MESES[mi]}-{d.group(3)[2:]}"
+            else:
+                labels[k] = f"T{k[1]} FY{k[0]}"
+        out = {"eps": {}, "rev": {}, "shares": {}, "label": labels}
+        for _, r in t.iterrows():
+            name = str(r.iloc[0]).strip().lower()
+            if name.startswith("eps") and "growth" not in name and ("diluted" in name or not out["eps"]):
+                tgt = "eps"
+            elif name == "revenue" or name == "total revenue":
+                tgt = "rev"
+            elif name.startswith("shares outstanding") and ("diluted" in name or not out["shares"]):
+                tgt = "shares"
+            else:
+                continue
+            vals = {}
+            for i, k in keys.items():
+                v = _num(r.iloc[i])
+                if v is not None:
+                    vals[k] = v
+            out[tgt] = vals
+        if out["eps"] or out["rev"]:
+            FAILS["sa"] = 0
+            return out
+    FAILS["sa"] += 1
+    raise RuntimeError("tabla trimestral no encontrada")
+
+
+def _fiscal_years(series):
+    """Suma por año fiscal (solo años con los 4 trimestres)."""
+    by = {}
+    for (fy, q), v in series.items():
+        by.setdefault(fy, {})[q] = v
+    return {fy: sum(qs.values()) for fy, qs in by.items() if len(qs) == 4}
+
+
+def _relabel(hist, labels):
+    for h in hist:
+        fy, q = int(h["q"].split("T")[0]), int(h["q"].split("T")[1])
+        h["q"] = labels.get((fy, q), h["q"])
+    return hist
+
+
 def fundamentals(row):
-    """C y A de CAN SLIM: BPA y ventas trimestrales (3 trimestres a/a), BPA anual, ROE y acciones en circulación."""
+    """C y A de CAN SLIM: BPA y ventas trimestrales (3 trimestres a/a), BPA anual, ROE y acciones en circulación.
+
+    BPA, ventas y acciones: stockanalysis.com (trimestres fiscales). ROE y ventas de reserva: Yahoo.
+    """
     tk = row["ticker"]
     row.update(eps_q=None, sales_q=None, roe=None, next_earnings=None, fq=None, eps_hist=[], sales_hist=[],
                eps_annual=[], eps_accel=False, sales_accel=False, shares_chg=None)
+    notes = []
+    sa = None
+    try:
+        sa = _sa_quarters(tk)
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"stockanalysis: {str(e)[:40]}")
+        if not SA_ERR:
+            SA_ERR.append(f"{tk}: {str(e)[:80]}")
+    f = {}
     try:
         f = _yahoo_fund(tk)
     except Exception as e:  # noqa: BLE001
-        row["fund_note"] = f"sin datos ({str(e)[:50]})"
-        return row
-    eps = f.get("quarterlyDilutedEPS") or f.get("quarterlyBasicEPS") or {}
-    rev = f.get("quarterlyTotalRevenue", {})
-    eh, sh = _yoy_list(eps), _yoy_list(rev)
+        notes.append(f"Yahoo: {str(e)[:40]}")
+    eh, sh = [], []
+    if sa:
+        eh = _relabel(_yoy_list(sa["eps"]), sa["label"])
+        sh = _relabel(_yoy_list(sa["rev"]), sa["label"])
+        row["eps_annual"] = [{"y": f"FY{x['y']}", "g": x["g"]} for x in _annual_growth(_fiscal_years(sa["eps"]))]
+        shs = sa["shares"]
+        if len(shs) >= 5:
+            ks = sorted(shs)
+            if shs[ks[-5]]:
+                row["shares_chg"] = round((shs[ks[-1]] / shs[ks[-5]] - 1) * 100, 1)
+    if not sh:
+        sh = _yoy_list(f.get("quarterlyTotalRevenue", {}))
+    if not eh:
+        eh = _yoy_list(f.get("quarterlyDilutedEPS") or f.get("quarterlyBasicEPS") or {})
+    if not row["eps_annual"]:
+        row["eps_annual"] = _annual_growth(f.get("annualDilutedEPS") or f.get("annualBasicEPS") or {})
     row["eps_hist"], row["sales_hist"] = eh, sh
     if eh:
         row["eps_q"], row["fq"] = eh[0]["g"], eh[0]["q"]
@@ -333,8 +446,6 @@ def fundamentals(row):
         gs = [x["g"] for x in h]
         return len(gs) >= 2 and all(g is not None for g in gs) and all(gs[i] > gs[i + 1] for i in range(len(gs) - 1))
     row["eps_accel"], row["sales_accel"] = acc(eh), acc(sh)
-    ae = f.get("annualDilutedEPS") or f.get("annualBasicEPS") or {}
-    row["eps_annual"] = _annual_growth(ae)
     ni, eq = f.get("annualNetIncome", {}), f.get("annualStockholdersEquity", {})
     if ni and eq:
         y = max(ni)
@@ -342,13 +453,16 @@ def fundamentals(row):
         base = (e1 + e0) / 2 if e1 and e0 else e1
         if base and base > 0:
             row["roe"] = round(ni[y] / base * 100)
-    shs = f.get("quarterlyDilutedAverageShares", {})
-    if len(shs) >= 5:
-        ks = sorted(shs)
-        row["shares_chg"] = round((shs[ks[-1]] / shs[ks[-5]] - 1) * 100, 1)
+    if row["shares_chg"] is None:
+        shs = f.get("quarterlyDilutedAverageShares", {})
+        if len(shs) >= 5:
+            ks = sorted(shs)
+            row["shares_chg"] = round((shs[ks[-1]] / shs[ks[-5]] - 1) * 100, 1)
     if not eh and not sh:
-        row["fund_note"] = "sin datos trimestrales"
-    time.sleep(0.12)
+        notes.append("sin datos trimestrales")
+    if notes:
+        row["fund_note"] = "; ".join(notes)
+    time.sleep(0.3)
     return row
 
 
@@ -550,7 +664,8 @@ def main():
     n_eps = sum(1 for r in rows if r['eps_q'] is not None)
     U.log(f"  con BPA: {n_eps} · con ventas: {sum(1 for r in rows if r['sales_q'] is not None)}")
     if rows and n_eps < len(rows) * 0.3:
-        U.WARN.append(f"Crecimiento disponible solo para {n_eps} de {len(rows)} finalistas. Series recibidas: {TYPES_SEEN}")
+        U.WARN.append(f"BPA disponible solo para {n_eps} de {len(rows)} finalistas. "
+                      f"Primer error de stockanalysis.com: {SA_ERR[0] if SA_ERR else 'ninguno'}")
     for r in rows:
         if r.get("mcap") is None and r.get("mcap_nq"):
             r["mcap"] = r["mcap_nq"]
@@ -613,7 +728,7 @@ def main():
                     near_pivot=sum(1 for r in rows if -5 <= r["dist_pivot"] <= 5 and r["base_weeks"] >= 3),
                     new_today=sum(1 for r in rows if r["is_new"]), universe_date=uni["date"], warnings=U.WARN,
                     minutes=round((time.time() - t0) / 60, 1))]
-    src = f"Universo: Nasdaq Trader; precios y finanzas: Yahoo Finance; institucionales: nasdaq.com; cierre del {as_of_s}"
+    src = f"Universo: Nasdaq Trader; precios: Yahoo Finance; BPA y ventas: stockanalysis.com y Yahoo; institucionales: nasdaq.com; cierre del {as_of_s}"
     U.write("scanner", rows, src)
     U.write("scanner_summary", summary, src)
     U.write("scanner_prices", prices, src)
