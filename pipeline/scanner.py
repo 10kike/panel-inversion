@@ -225,9 +225,9 @@ def analyse(tk, df, rs_rating, as_of):
 def _http_get(url, headers=None):
     try:
         from curl_cffi import requests as creq  # incluido con yfinance; imita a un navegador
-        return creq.get(url, headers=headers, impersonate="chrome", timeout=30)
+        return creq.get(url, headers=headers, impersonate="chrome", timeout=12)
     except ImportError:
-        return requests.get(url, headers={**(headers or {}), "User-Agent": "Mozilla/5.0"}, timeout=30)
+        return requests.get(url, headers={**(headers or {}), "User-Agent": "Mozilla/5.0"}, timeout=12)
 
 
 YF_QUARTER = ["quarterlyDilutedEPS", "quarterlyBasicEPS", "quarterlyTotalRevenue"]
@@ -257,15 +257,24 @@ def _yahoo_series(tk, types, years):
 
 
 TYPES_SEEN = {}
+FAILS = {"yahoo": 0, "nasdaq": 0}
+MAX_FAILS = 15   # tras 15 fallos seguidos se deja de consultar esa fuente (evita que el proceso se alargue)
 
 
 def _yahoo_fund(tk):
     """Series de Yahoo (endpoint de series, no requiere sesión): trimestrales en una consulta y anuales en otra."""
-    out = _yahoo_series(tk, YF_QUARTER, 3)
+    if FAILS["yahoo"] >= MAX_FAILS:
+        raise RuntimeError("Yahoo no responde")
     try:
-        out.update(_yahoo_series(tk, YF_OTHER, 5))
-    except Exception:  # noqa: BLE001
-        pass
+        out = _yahoo_series(tk, YF_QUARTER, 3)
+        try:
+            out.update(_yahoo_series(tk, YF_OTHER, 5))
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception:
+        FAILS["yahoo"] += 1
+        raise
+    FAILS["yahoo"] = 0 if out else FAILS["yahoo"] + 1
     for k in out:
         TYPES_SEEN[k] = TYPES_SEEN.get(k, 0) + 1
     return out
@@ -347,6 +356,9 @@ def institutions(row):
     """I de CAN SLIM: propiedad institucional y cambios de posiciones (nasdaq.com, último trimestre de informes 13F)."""
     tk = row["ticker"]
     row.update(inst_pct=None, inst_holders=None, inst_increased=None, inst_decreased=None, inst_new=None, inst_soldout=None)
+    if FAILS["nasdaq"] >= MAX_FAILS:
+        row["inst_note"] = "nasdaq.com no responde"
+        return row
     try:
         url = (f"https://api.nasdaq.com/api/company/{tk.replace('-', '.')}/institutional-holdings"
                f"?limit=1&type=TOTAL&sortColumn=marketValue")
@@ -384,7 +396,11 @@ def institutions(row):
                 row["inst_soldout"] = h
         if row["inst_increased"] is not None:
             row["inst_holders"] = (row["inst_increased"] or 0) + (row["inst_decreased"] or 0) + held
+            FAILS["nasdaq"] = 0
+        else:
+            FAILS["nasdaq"] += 1
     except Exception as e:  # noqa: BLE001
+        FAILS["nasdaq"] += 1
         row["inst_note"] = f"sin datos ({str(e)[:40]})"
     time.sleep(0.25)
     return row
