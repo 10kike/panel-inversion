@@ -230,15 +230,15 @@ def _http_get(url, headers=None):
         return requests.get(url, headers={**(headers or {}), "User-Agent": "Mozilla/5.0"}, timeout=30)
 
 
-YF_TYPES = ["quarterlyDilutedEPS", "quarterlyBasicEPS", "quarterlyTotalRevenue", "quarterlyDilutedAverageShares",
-            "annualDilutedEPS", "annualBasicEPS", "annualTotalRevenue", "annualNetIncome", "annualStockholdersEquity"]
+YF_QUARTER = ["quarterlyDilutedEPS", "quarterlyBasicEPS", "quarterlyTotalRevenue"]
+YF_OTHER = ["annualDilutedEPS", "annualBasicEPS", "annualTotalRevenue", "annualNetIncome", "annualStockholdersEquity",
+            "quarterlyDilutedAverageShares"]
 
 
-def _yahoo_fund(tk):
-    """Series trimestrales y anuales de Yahoo (endpoint de series, no requiere sesión)."""
+def _yahoo_series(tk, types, years):
     now = int(time.time())
     url = (f"https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{tk}?symbol={tk}"
-           f"&type={','.join(YF_TYPES)}&period1={now - 6 * 365 * 86400}&period2={now}")
+           f"&type={','.join(types)}&period1={now - years * 365 * 86400}&period2={now}")
     j = _http_get(url).json()
     out = {}
     for res in j.get("timeseries", {}).get("result", []):
@@ -253,6 +253,21 @@ def _yahoo_fund(tk):
                 pts[key] = e["reportedValue"]["raw"]
         if pts:
             out[typ] = pts
+    return out
+
+
+TYPES_SEEN = {}
+
+
+def _yahoo_fund(tk):
+    """Series de Yahoo (endpoint de series, no requiere sesión): trimestrales en una consulta y anuales en otra."""
+    out = _yahoo_series(tk, YF_QUARTER, 3)
+    try:
+        out.update(_yahoo_series(tk, YF_OTHER, 5))
+    except Exception:  # noqa: BLE001
+        pass
+    for k in out:
+        TYPES_SEEN[k] = TYPES_SEEN.get(k, 0) + 1
     return out
 
 
@@ -515,10 +530,11 @@ def main():
     for r in rows:
         fundamentals(r)
         institutions(r)
+    U.log(f"  series de Yahoo recibidas: {TYPES_SEEN}")
     n_eps = sum(1 for r in rows if r['eps_q'] is not None)
     U.log(f"  con BPA: {n_eps} · con ventas: {sum(1 for r in rows if r['sales_q'] is not None)}")
     if rows and n_eps < len(rows) * 0.3:
-        U.WARN.append(f"Crecimiento disponible solo para {n_eps} de {len(rows)} finalistas.")
+        U.WARN.append(f"Crecimiento disponible solo para {n_eps} de {len(rows)} finalistas. Series recibidas: {TYPES_SEEN}")
     for r in rows:
         if r.get("mcap") is None and r.get("mcap_nq"):
             r["mcap"] = r["mcap_nq"]
