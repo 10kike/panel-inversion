@@ -399,20 +399,24 @@ def _sa_quarters(tk):
     """
     if FAILS["sa"] >= MAX_FAILS:
         raise RuntimeError("stockanalysis.com no responde")
-    url = f"https://stockanalysis.com/stocks/{tk.lower().replace('-', '.')}/financials/__data.json?p=quarterly"
+    base = f"https://stockanalysis.com/stocks/{tk.lower().replace('-', '.')}/financials"
     try:
-        resp = _http_get(url, {"Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9"})
-        if resp.status_code != 200:
-            raise RuntimeError(f"HTTP {resp.status_code}")
-        j = resp.json()
-        cols = None
-        for node in j.get("nodes") or []:
-            if isinstance(node, dict) and isinstance(node.get("data"), list) and node["data"]:
-                cols = _find_cols(_devalue(node["data"]))
-                if cols is not None:
-                    break
+        cols, last_err = None, "sin columnas de datos"
+        # desde dic-2026 la cuenta de resultados tiene su propia dirección; la antigua queda de reserva
+        for url in (base + "/income-statement/__data.json?p=quarterly", base + "/__data.json?p=quarterly"):
+            resp = _http_get(url, {"Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9"})
+            if resp.status_code != 200:
+                last_err = f"HTTP {resp.status_code}"
+                continue
+            for node in resp.json().get("nodes") or []:
+                if isinstance(node, dict) and isinstance(node.get("data"), list) and node["data"]:
+                    cols = _find_cols(_devalue(node["data"]))
+                    if cols is not None:
+                        break
+            if cols is not None:
+                break
         if cols is None:
-            raise RuntimeError("sin columnas de datos")
+            raise RuntimeError(last_err)
     except Exception:
         FAILS["sa"] += 1
         raise
