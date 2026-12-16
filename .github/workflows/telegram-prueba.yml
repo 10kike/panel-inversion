@@ -1,0 +1,70 @@
+name: Prueba de Telegram
+
+# Comprueba que los secretos TELEGRAM_TOKEN y TELEGRAM_CHAT_ID funcionan: envía un mensaje de prueba
+# y guarda el resultado (sin el token ni el Id) en checks/telegram.json.
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths: [".github/workflows/telegram-prueba.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  prueba:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enviar mensaje de prueba
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.parse
+          from datetime import datetime, timezone
+          tok = os.environ.get("TELEGRAM_TOKEN", "").strip()
+          chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+          res = {"fecha": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                 "token_definido": bool(tok), "chat_id_definido": bool(chat),
+                 "chat_id_es_numero": chat.lstrip("-").isdigit() if chat else False}
+          def call(method, data=None):
+              url = "https://api.telegram.org/bot" + tok + "/" + method
+              body = urllib.parse.urlencode(data).encode() if data else None
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url, data=body), timeout=20) as r:
+                      return json.load(r)
+              except urllib.error.HTTPError as e:
+                  try:
+                      return json.load(e)
+                  except Exception:
+                      return {"ok": False, "description": "HTTP " + str(e.code)}
+              except Exception as e:
+                  return {"ok": False, "description": type(e).__name__}
+          if tok:
+              me = call("getMe")
+              res["token_valido"] = bool(me.get("ok"))
+              res["bot"] = "@" + me["result"]["username"] if me.get("ok") else None
+              if not me.get("ok"):
+                  res["error_token"] = me.get("description")
+          if tok and chat and res.get("token_valido"):
+              sent = call("sendMessage", {"chat_id": chat, "text": "✅ Prueba del Panel de inversión de KIKE: las alertas por Telegram funcionan."})
+              res["mensaje_enviado"] = bool(sent.get("ok"))
+              if not sent.get("ok"):
+                  res["error_envio"] = sent.get("description")
+          os.makedirs("checks", exist_ok=True)
+          with open("checks/telegram.json", "w") as f:
+              json.dump(res, f, ensure_ascii=False, indent=1)
+          print(json.dumps(res, ensure_ascii=False, indent=1))
+          PY
+
+      - name: Guardar el resultado
+        run: |
+          git config user.name "panel-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add checks/telegram.json
+          git commit -m "Resultado de la prueba de Telegram [skip ci]" || exit 0
+          for i in 1 2 3; do git pull --rebase -X theirs && git push && break; sleep 5; done
