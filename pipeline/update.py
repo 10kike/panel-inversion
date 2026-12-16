@@ -185,10 +185,21 @@ def market_read(key, label, df: pd.DataFrame):
         p, t = o[i - 1], o[i]
         chg = (t["close"] / p["close"] - 1) * 100
         known = t["volume"] is not None and p["volume"] is not None
+        # volumen dudoso: en las 2 últimas sesiones, menos de la mitad de la media de 50 sesiones
+        # (Yahoo a veces publica el volumen incompleto al cierre; se confirma en la siguiente actualización)
+        prev_vol = [x["volume"] for x in o[max(0, i - 50):i] if x["volume"]]
+        avg50 = sum(prev_vol) / len(prev_vol) if prev_vol else None
+        suspect = bool(known and i >= len(o) - 2 and avg50 and t["volume"] < 0.5 * avg50)
         up = known and t["volume"] > p["volume"]
-        kind = "distribucion" if chg <= -0.2 and up else "pendiente" if chg <= -0.2 and not known else "normal"
+        if chg <= -0.2 and (not known or suspect):
+            kind = "pendiente"
+        elif chg <= -0.2 and up:
+            kind = "distribucion"
+        else:
+            kind = "normal"
         sessions.append(dict(date=t["date"], close=round(t["close"], 2), chg=round(chg, 2),
-                             vol_chg=round((t["volume"] / p["volume"] - 1) * 100, 1) if known else None, kind=kind))
+                             vol_chg=round((t["volume"] / p["volume"] - 1) * 100, 1) if known else None, kind=kind,
+                             vol_suspect=suspect))
     win = sessions[-25:]
     for i, s in enumerate(win):
         s["n"] = i + 1
