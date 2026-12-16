@@ -1,9 +1,9 @@
 {
- "fecha": "2026-12-16 22:40 UTC",
+ "fecha": "2026-12-16 22:52 UTC",
  "token_definido": true,
  "chat_id_definido": true,
- "chat_id_es_numero": false,
- "token_valido": false,
- "bot": null,
- "error_token": "Not Found"
+ "chat_id_es_numero": true,
+ "token_valido": true,
+ "bot": "@Paneldekikebot",
+ "mensaje_enviado": true
 }
