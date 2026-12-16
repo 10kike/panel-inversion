@@ -1,0 +1,9 @@
+{
+ "fecha": "2026-12-16 22:40 UTC",
+ "token_definido": true,
+ "chat_id_definido": true,
+ "chat_id_es_numero": false,
+ "token_valido": false,
+ "bot": null,
+ "error_token": "Not Found"
+}
