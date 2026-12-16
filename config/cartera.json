@@ -1,0 +1,4 @@
+{
+  "_instrucciones": "Tus posiciones abiertas. Para cada una: ticker, precio de entrada, stop y número de acciones (opcional). El panel te avisa por Telegram si toca el stop, pierde la media de 50 o gana un 20%. Ejemplo: {\"ticker\": \"KNSA\", \"entrada\": 105.5, \"stop\": 98.1, \"acciones\": 20}",
+  "posiciones": []
+}

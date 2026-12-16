@@ -1,0 +1,4 @@
+{
+  "_instrucciones": "Acciones para largo plazo. Para cada una: ticker, precio_objetivo (precio al que te interesa comprar; opcional) y una nota. Recibes su precio en el resumen de cada cierre y un aviso cuando llegue al objetivo. Ejemplo: {\"ticker\": \"MSFT\", \"precio_objetivo\": 380, \"nota\": \"comprar en retroceso a la MM200\"}",
+  "acciones": []
+}
