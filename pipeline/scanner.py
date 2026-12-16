@@ -159,7 +159,7 @@ def contractions(b: pd.DataFrame):
             for a, z in zip(piv, piv[1:]) if a[0] == "H" and z[0] == "L"][-4:]
 
 
-def analyse(tk, df, rs_rating, as_of):
+def analyse(tk, df, rs_rating, as_of, spx_close=None):
     df = df[df.index <= as_of]
     c, v = df["close"], df["volume"]
     close = float(c.iloc[-1])
@@ -211,7 +211,28 @@ def analyse(tk, df, rs_rating, as_of):
     d50 = df.iloc[-50:]
     up = d50["close"] > d50["close"].shift(1)
     ud = float(d50["volume"][up].sum() / max(1.0, d50["volume"][~up].sum()))
-    return dict(ticker=tk, close=round(close, 2), rs_rating=int(rs_rating), hi52=round(hi52, 2),
+    # línea RS (precio / S&P 500): máximo de 52 semanas en las 5 últimas sesiones, y si se adelanta al precio
+    rs_hi, rs_lead = False, False
+    if spx_close is not None:
+        rl = (c / spx_close.reindex(c.index)).dropna()
+        if len(rl) >= 200:
+            rs_hi = bool(rl.iloc[-5:].max() >= rl.iloc[-252:].max() * 0.999)
+            rs_lead = bool(rs_hi and close < hi52 * 0.98)
+    # pocket pivot (Kacher y Morales) en las 5 últimas sesiones: sesión alcista con más volumen que cualquier
+    # sesión bajista de las 10 anteriores, por encima de la media de 50 y sin alejarse de la de 10
+    pp_date, pp_ratio = None, None
+    ma10s, ma50s = c.rolling(10).mean(), c.rolling(50).mean()
+    for j in range(len(df) - 1, len(df) - 6, -1):
+        if c.iloc[j] <= c.iloc[j - 1]:
+            continue
+        w = df.iloc[j - 10:j]
+        dn = w["volume"][w["close"] < w["close"].shift(1).fillna(df["close"].iloc[j - 11])]
+        mx = float(dn.max()) if len(dn) else 0.0
+        if mx > 0 and v.iloc[j] > mx and c.iloc[j] > ma50s.iloc[j] and df["low"].iloc[j] <= ma10s.iloc[j] * 1.02:
+            pp_date, pp_ratio = df.index[j].strftime("%Y-%m-%d"), round(float(v.iloc[j]) / mx, 2)
+            break
+    return dict(rs_line_high=rs_hi, rs_line_lead=rs_lead, pocket_pivot=pp_date, pocket_ratio=pp_ratio,
+                ticker=tk, close=round(close, 2), rs_rating=int(rs_rating), hi52=round(hi52, 2),
                 from_hi52=round((close / hi52 - 1) * 100, 1), from_lo52=round((close / lo52 - 1) * 100, 1),
                 pivot=pivot, dist_pivot=round(dist, 1), status=status, base=base_kind, base_weeks=round(base_len / 5, 1),
                 base_depth=round(depth, 1), base_start=base_start.strftime("%Y-%m-%d"), vcp=vcp,
@@ -575,11 +596,16 @@ def canslim(r, market_score):
     if e is None:
         v["C"], why["C"] = None, "sin datos trimestrales"
     else:
-        eok = e >= 25
-        sok = sl is not None and sl >= 20
-        v["C"] = 1 if eok and (sok or r.get("sales_accel")) else 0.5 if eok or (e >= 10 and r.get("eps_accel")) else 0
-        why["C"] = ("BPA " + ("acelerando" if r.get("eps_accel") else "sin aceleración") +
-                    ("; ventas " + ("≥ 20%" if sok else "< 20%") if sl is not None else "; ventas sin dato"))
+        gs = [x["g"] for x in (r.get("eps_hist") or [])]
+        strong = lambda g: g is not None and g >= 25
+        two = len(gs) >= 2 and strong(gs[0]) and strong(gs[1])
+        accel = bool(r.get("eps_accel")) and strong(gs[0] if gs else None)
+        eok = two or accel
+        sok = (sl is not None and sl >= 20) or (bool(r.get("sales_accel")) and sl is not None and sl > 0)
+        v["C"] = 1 if eok and sok else 0.5 if eok or strong(e) or (e >= 10 and r.get("eps_accel")) else 0
+        why["C"] = ("BPA " + ("2 trimestres seguidos ≥ 25%" if two else "acelerando" if accel else
+                              "solo el último trimestre ≥ 25%" if strong(e) else "< 25%") +
+                    ("; ventas " + ("≥ 20% o acelerando" if sok else "< 20% sin acelerar") if sl is not None else "; ventas sin dato"))
     ann, roe = r.get("eps_annual") or [], r.get("roe")
     if not ann and roe is None:
         v["A"], why["A"] = None, "sin datos anuales"
@@ -600,13 +626,18 @@ def canslim(r, market_score):
         v["N"], why["N"] = 0.5, "en máximos, pero sin base reciente o ya extendida"
     else:
         v["N"], why["N"] = 0, "lejos del pivot y de máximos"
+    if r.get("pocket_pivot") and v["N"] == 0:
+        v["N"], why["N"] = 0.5, "pocket pivot dentro de la base (entrada temprana)"
+    elif r.get("pocket_pivot"):
+        why["N"] += "; pocket pivot reciente"
     ud = r["ud_ratio"]
     v["S"] = 1 if ud >= 1.2 and (r.get("vol_dry", 1) < 0.6 or (r.get("breakout_vol") or 0) >= 1.4) else 0.5 if ud >= 1.0 else 0
     why["S"] = f"volumen alza/baja {ud}" + (f"; acciones en circulación {r['shares_chg']:+.1f}% en un año"
                                             if r.get("shares_chg") is not None else "")
     gpct = r["group_rank"] / r["group_total"] if r.get("group_rank") and r.get("group_total") else None
     v["L"] = 1 if r["rs_rating"] >= 80 and gpct is not None and gpct <= 0.5 else 0.5
-    why["L"] = f"RS {r['rs_rating']}" + (f"; grupo #{r['group_rank']} de {r['group_total']}" if gpct is not None else "; grupo sin clasificar")
+    why["L"] = (f"RS {r['rs_rating']}" + (f"; grupo #{r['group_rank']} de {r['group_total']}" if gpct is not None else "; grupo sin clasificar") +
+                ("; línea RS en máximos antes que el precio" if r.get("rs_line_lead") else "; línea RS en máximos" if r.get("rs_line_high") else ""))
     inc, dec = r.get("inst_increased"), r.get("inst_decreased")
     if inc is None or dec is None:
         v["I"], why["I"] = None, "sin datos de institucionales"
@@ -627,21 +658,53 @@ def canslim(r, market_score):
     return r
 
 
-def earnings_dates(rows, limit=80):
-    """Fecha de resultados (Yahoo) solo para las primeras; si Yahoo bloquea, se deja en blanco."""
+def _find_key(obj, key, depth=0):
+    if depth > 10:
+        return None
+    if isinstance(obj, dict):
+        if key in obj and obj[key]:
+            return obj[key]
+        for v in obj.values():
+            r = _find_key(v, key, depth + 1)
+            if r is not None:
+                return r
+    elif isinstance(obj, list):
+        for v in obj:
+            r = _find_key(v, key, depth + 1)
+            if r is not None:
+                return r
+    return None
+
+
+def earnings_dates(rows, today):
+    """Próxima presentación de resultados (stockanalysis.com). Si solo publica la última, se estima sumando trimestres."""
     fails = 0
-    for r in rows[:limit]:
-        if fails >= 5:
-            break
+    for r in rows:
+        r["next_earnings"], r["earnings_est"] = None, False
+        if fails >= MAX_FAILS:
+            continue
         try:
-            cal = yf.Ticker(r["ticker"]).calendar
-            d = cal.get("Earnings Date") if isinstance(cal, dict) else None
-            if d:
-                d = d[0] if isinstance(d, (list, tuple)) else d
-                r["next_earnings"] = pd.Timestamp(d).strftime("%Y-%m-%d")
+            url = f"https://stockanalysis.com/stocks/{r['ticker'].lower().replace('-', '.')}/__data.json"
+            resp = _http_get(url, {"Accept": "application/json, text/plain, */*"})
+            if resp.status_code != 200:
+                raise RuntimeError(f"HTTP {resp.status_code}")
+            raw = None
+            for node in resp.json().get("nodes") or []:
+                if isinstance(node, dict) and isinstance(node.get("data"), list) and node["data"]:
+                    raw = _find_key(_devalue(node["data"]), "earningsDate")
+                    if raw:
+                        break
             fails = 0
+            if not raw:
+                continue
+            d = datetime.strptime(str(raw).split("(")[0].strip().replace(".", ""), "%b %d, %Y").date()
+            est = d < today
+            while d < today:
+                d = date.fromordinal(d.toordinal() + 91)
+            r["next_earnings"], r["earnings_est"] = d.isoformat(), est
         except Exception:  # noqa: BLE001
             fails += 1
+        time.sleep(0.2)
 
 
 def setup_score(r):
@@ -653,6 +716,8 @@ def setup_score(r):
     e, sl = r.get("eps_q"), r.get("sales_q")
     s += 12 if e is not None and e >= 25 else 6 if e is not None and e >= 10 else 0
     s += 8 if sl is not None and sl >= 20 else 4 if sl is not None and sl >= 10 else 0
+    s += 8 if r.get("rs_line_lead") else 4 if r.get("rs_line_high") else 0
+    s += 5 if r.get("pocket_pivot") else 0
     return round(s)
 
 
@@ -688,10 +753,27 @@ def main():
             groups.setdefault(ind, []).append(rs[tk])
     gstats = sorted(((ind, float(np.median(v)), len(v)) for ind, v in groups.items() if len(v) >= 3), key=lambda x: -x[1])
     grank = {ind: (i + 1, med, n) for i, (ind, med, n) in enumerate(gstats)}
+    # el mismo ranking de hace 4 semanas (20 sesiones), para ver qué grupos suben o bajan puestos
+    perf_prev = {}
+    for tk in perf:
+        cc = px[tk]["close"]
+        cc = cc[cc.index <= as_of].iloc[:-20]
+        if len(cc) >= 253:
+            perf_prev[tk] = weighted_perf(cc)
+    gprev = {}
+    if perf_prev:
+        rs_prev = (pd.Series(perf_prev).rank(pct=True) * 98 + 1).round().clip(1, 99)
+        gp = {}
+        for tk in perf_prev:
+            ind = prof.get(tk, {}).get("industry")
+            if ind and ind != "—":
+                gp.setdefault(ind, []).append(rs_prev[tk])
+        gps = sorted(((ind, float(np.median(v))) for ind, v in gp.items() if len(v) >= 3), key=lambda x: -x[1])
+        gprev = {ind: i + 1 for i, (ind, _) in enumerate(gps)}
     U.log(f"  {len(gstats)} grupos industriales con 3 o más acciones")
     rows, tt_count = [], 0
     for tk in perf:
-        r = analyse(tk, px[tk], rs[tk], as_of)
+        r = analyse(tk, px[tk], rs[tk], as_of, spx["close"])
         if r is not None:
             r["company"] = uni["tickers"][tk]["name"]
             r["exchange"] = uni["tickers"][tk]["exchange"]
@@ -699,7 +781,8 @@ def main():
             g = grank.get(p.get("industry"))
             r.update(group=p.get("industry") or "—", group_sector=p.get("sector") or "—",
                      group_rank=g[0] if g else None, group_total=len(gstats), group_rs=round(g[1]) if g else None,
-                     group_size=g[2] if g else None, mcap_nq=round(p["mcap"] / 1e9, 2) if p.get("mcap") else None)
+                     group_size=g[2] if g else None,
+                     group_rank_chg=(gprev[p.get("industry")] - g[0]) if g and p.get("industry") in gprev else None, mcap_nq=round(p["mcap"] / 1e9, 2) if p.get("mcap") else None)
             rows.append(r)
     tt_count = sum(1 for tk in perf if _tt_only(px[tk], rs[tk], as_of))
     U.log(f"  {len(perf)} con historia suficiente · {tt_count} cumplen el Trend Template · {len(rows)} con RS ≥ {MIN_RS}")
@@ -725,8 +808,9 @@ def main():
             r["industry"] = r["group"]
     rows = [r for r in rows if r.get("mcap") is None or r["mcap"] * 1e9 >= MIN_MCAP]
     rows.sort(key=lambda r: -r["rs_rating"])
-    earnings_dates(rows)
     today = as_of.date()
+    earnings_dates(rows, today)
+    U.log(f"  con fecha de resultados: {sum(1 for r in rows if r.get('next_earnings'))}")
     mk = U.load_json(os.path.join(U.OUT, "market.json"), {"rows": []}).get("rows", [])
     market_score = min((m["score"] for m in mk), default=50)
     U.log(f"  con institucionales: {sum(1 for r in rows if r.get('inst_increased') is not None)} · "
@@ -778,11 +862,12 @@ def main():
                     near_pivot=sum(1 for r in rows if -5 <= r["dist_pivot"] <= 5 and r["base_weeks"] >= 3),
                     new_today=sum(1 for r in rows if r["is_new"]), universe_date=uni["date"], warnings=U.WARN,
                     minutes=round((time.time() - t0) / 60, 1))]
-    src = f"Universo: Nasdaq Trader; precios: Yahoo Finance; BPA y ventas: stockanalysis.com y Yahoo; institucionales: nasdaq.com; cierre del {as_of_s}"
+    src = f"Universo: Nasdaq Trader; precios: Yahoo Finance; BPA, ventas y fechas de resultados: stockanalysis.com y Yahoo; institucionales: nasdaq.com; cierre del {as_of_s}"
     U.write("scanner", rows, src)
     U.write("scanner_summary", summary, src)
     U.write("scanner_prices", prices, src)
-    U.write("scanner_groups", [dict(rank=r, industry=ind, rs_median=round(med), members=n) for ind, (r, med, n) in grank.items()],
+    U.write("scanner_groups", [dict(rank=r, industry=ind, rs_median=round(med), members=n, rank_4w=gprev.get(ind),
+                                    chg_4w=(gprev[ind] - r) if ind in gprev else None) for ind, (r, med, n) in grank.items()],
             "Industrias de nasdaq.com; RS Rating mediano de sus acciones líquidas")
     U.log(f"Escáner listo en {summary[0]['minutes']} min.")
 
