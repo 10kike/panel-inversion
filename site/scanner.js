@@ -18,6 +18,9 @@
 .kp-cstab td { white-space: normal; vertical-align: top; font-size: 12px; }
 .kp-cstab .kp-csreq { color: var(--color-fg-muted); max-width: 260px; }
 .kp-cstab .kp-csdata { min-width: 260px; }
+.kp-sig { display: inline-block; margin: 1px 3px 1px 0; padding: 1px 5px; border-radius: 3px; font-size: 10px; font-weight: 700; white-space: nowrap; border: 1px solid var(--color-border-line); color: var(--color-fg-muted); }
+.kp-sig.on { background: var(--color-ok); border-color: var(--color-ok); color: #fff; }
+.kp-gchg { margin-left: 4px; font-size: 10px; font-weight: 700; }
 `;
       document.head.append(stl);
     }
@@ -25,14 +28,18 @@
     if (dl && !document.getElementById("kp-cs-dt")) {
       const tmp = document.createElement("div");
       tmp.innerHTML = `<dt>Escáner: ficha CAN SLIM</dt><dd>Cada letra se evalúa con datos de la acción: verde = cumple, ámbar = a medias, rojo = no cumple, punteado = sin datos.
-        <b>C</b>: BPA del último trimestre ≥ 25% frente al mismo trimestre del año anterior y ventas ≥ 20% (o acelerando). Se muestran los 3 últimos trimestres para ver si el crecimiento acelera.
+        <b>C</b>: BPA ≥ 25% frente al mismo trimestre del año anterior en los 2 últimos trimestres seguidos (o el último ≥ 25% y acelerando) y ventas ≥ 20% o acelerando. Un solo trimestre bueno cuenta a medias. Se muestran los 3 últimos trimestres.
         <b>A</b>: BPA anual ≥ 25% en los últimos años y ROE ≥ 17%.
         <b>N</b>: rompe el pivot de una base (verde si lo hace con volumen ≥ 1,4× la media o desde un VCP); cerca del pivot o en máximos sin base = a medias.
         <b>S</b>: volumen alza/baja ≥ 1,2 y volumen seco en la base o fuerte en la ruptura; se muestra también si la empresa recompra acciones.
-        <b>L</b>: RS ≥ 80 en un grupo de la mitad más fuerte.
+        <b>L</b>: RS ≥ 80 en un grupo de la mitad más fuerte; se indica si la línea RS está en máximos.
         <b>I</b>: más fondos aumentando que reduciendo posición y más entradas que salidas en el último trimestre (informes 13F, vía nasdaq.com).
         <b>M</b>: la aguja del mercado; es igual para todas y no suma en la nota, que va de 0 a 6.
-        Fuentes: series financieras de Yahoo Finance y datos de institucionales de nasdaq.com.</dd>`;
+        Fuentes: BPA, ventas, acciones y fechas de resultados de stockanalysis.com (Yahoo de respaldo); ROE de Yahoo; institucionales de nasdaq.com.</dd>
+        <dt>Escáner: señales</dt><dd><b>RS↑</b>: la línea RS (precio dividido entre el S&amp;P 500) marca máximo de 52 semanas en las 5 últimas sesiones. <b>RS antes</b>: lo hace con el precio todavía por debajo de su máximo; es la señal que más buscan O'Neil y Minervini, porque la acción ya lidera antes de romper.
+        <b>PP</b>: pocket pivot en las 5 últimas sesiones: sesión alcista con más volumen que cualquier sesión bajista de las 10 anteriores, por encima de la media de 50 y cerca de la de 10; es una entrada temprana dentro de la base.
+        <b>Grupo ▲/▼</b>: puestos que ha subido o bajado el grupo industrial en las últimas 4 semanas; los líderes suelen salir de grupos que escalan puestos.
+        <b>Resultados</b>: fecha de la próxima presentación; «est.» si la empresa aún no la ha anunciado y se calcula sumando un trimestre a la última.</dd>`;
       tmp.firstElementChild.id = "kp-cs-dt";
       const ref = [...dl.querySelectorAll("dt")].find((d) => d.textContent.startsWith("Escáner: volumen"));
       [...tmp.children].forEach((n) => dl.insertBefore(n, ref || null));
@@ -47,6 +54,9 @@
     ["nuevas", "Nuevas hoy"],
     ["base", "Base válida"],
     ["canslim", "CAN SLIM ≥ 5 de 6"],
+    ["rsline", "Línea RS en máximos"],
+    ["pp", "Pocket pivot"],
+    ["grupo", "Grupo mejorando"],
   ];
   const COLS = [
     ["rank", "#", (r) => String(r.rank)],
@@ -59,10 +69,11 @@
     ["status", "Estado", (r) => r.status],
     ["base_weeks", "Base", (r) => (r.base_weeks >= 3 ? f1(r.base_weeks) + " sem · -" + f1(r.base_depth) + "%" : "—")],
     ["vcp", "VCP", (r) => (r.vcp === "VCP válido" ? "✓ válido" : r.vcp === "VCP en formación" ? "en formación" : "—")],
+    ["signals", "Señales", null],
     ["eps_q", "BPA trim.", (r) => (r.eps_q == null ? "—" : r.eps_q === 999 ? "a beneficios" : (r.eps_q > 0 ? "+" : "") + r.eps_q + "%")],
     ["sales_q", "Ventas trim.", (r) => (r.sales_q == null ? "—" : (r.sales_q > 0 ? "+" : "") + r.sales_q + "%")],
     ["ud_ratio", "Vol. alza/baja", (r) => L.format(",.2f")(r.ud_ratio)],
-    ["earnings_days", "Resultados", (r) => (r.earnings_days == null ? "—" : r.earnings_days < 0 ? "—" : "en " + r.earnings_days + " d")],
+    ["earnings_days", "Resultados", (r) => (r.earnings_days == null ? "—" : r.earnings_days < 0 ? "—" : "en " + r.earnings_days + " d" + (r.earnings_est ? " (est.)" : ""))],
     ["score", "Puntos", (r) => String(r.score)],
   ];
 
@@ -72,6 +83,9 @@
     if (st.filter === "nuevas") return r.is_new;
     if (st.filter === "base") return r.base === "Base válida";
     if (st.filter === "canslim") return (r.cs_score || 0) >= 5;
+    if (st.filter === "rsline") return !!r.rs_line_high;
+    if (st.filter === "pp") return !!r.pocket_pivot;
+    if (st.filter === "grupo") return (r.group_rank_chg || 0) >= 10;
     return true;
   }
 
@@ -107,6 +121,7 @@
     const d = dash.data("scanner");
     const P = dash.data("scanner_prices");
     if (failed(el, d, "el escáner")) return;
+    d.data.forEach((r) => { r.signals = (r.rs_line_lead ? 3 : r.rs_line_high ? 2 : 0) + (r.pocket_pivot ? 1 : 0); });
     let rows = d.data.filter(pass);
     const k = st.sort;
     rows = rows.slice().sort((a, b) => {
@@ -141,6 +156,9 @@
           td.append(mk("b", "kp-stk", r.ticker));
           if (r.is_new) td.append(mk("span", "kp-new", "nueva"));
           td.append(mk("div", "kp-co", r.company));
+        } else if (key === "signals") {
+          td = mk("td", "kp-left");
+          td.append(...sigChips(r));
         } else if (key === "cs_score") {
           td = mk("td", "kp-left");
           td.append(csBadges(r, false));
@@ -153,6 +171,11 @@
             const top = r.group_rank <= Math.ceil(r.group_total * 0.2);
             const mid = r.group_rank <= Math.ceil(r.group_total * 0.5);
             td.append(mk("span", "kp-grank " + (top ? "kp-pos" : mid ? "" : "kp-neg"), "#" + r.group_rank + " de " + r.group_total));
+            if (r.group_rank_chg) {
+              const g = mk("span", "kp-gchg " + (r.group_rank_chg > 0 ? "kp-pos" : "kp-neg"), (r.group_rank_chg > 0 ? "▲" : "▼") + Math.abs(r.group_rank_chg));
+              g.title = (r.group_rank_chg > 0 ? "Ha subido " : "Ha bajado ") + Math.abs(r.group_rank_chg) + " puestos en 4 semanas";
+              td.append(g);
+            }
           }
         } else {
           let cls = key === "status" ? "kp-left" : null;
@@ -194,9 +217,18 @@
     el.replaceChildren(wrap, foot);
   });
 
+  function sigChips(r) {
+    const out = [];
+    const chip = (on, txt, tip) => { const c = mk("span", "kp-sig" + (on ? " on" : ""), txt); c.title = tip; out.push(c); };
+    if (r.rs_line_lead) chip(true, "RS antes", "Línea RS en máximos de 52 semanas con el precio aún por debajo de su máximo");
+    else if (r.rs_line_high) chip(false, "RS↑", "Línea RS en máximos de 52 semanas");
+    if (r.pocket_pivot) chip(true, "PP " + fdate(r.pocket_pivot), "Pocket pivot: volumen " + L.format(",.2f")(r.pocket_ratio) + "× la mayor sesión bajista de los 10 días previos");
+    if (!out.length) out.push(mk("span", "kp-note", "—"));
+    return out;
+  }
   const CS_LET = ["C", "A", "N", "S", "L", "I", "M"];
   const CS_TXT = {
-    C: "Beneficios trimestrales: BPA ≥ 25% frente al mismo trimestre del año anterior, mejor si acelera, y ventas ≥ 20%",
+    C: "Beneficios trimestrales: BPA ≥ 25% frente al mismo trimestre del año anterior en 2 trimestres seguidos (o acelerando) y ventas ≥ 20% o acelerando",
     A: "Beneficios anuales: BPA ≥ 25% al año en los últimos 3 años y ROE ≥ 17%",
     N: "Algo nuevo: el precio rompe una base correcta hacia máximos (producto, gestión o máximo nuevo)",
     S: "Oferta y demanda: volumen alto en la ruptura, acumulación y pocas acciones nuevas",
@@ -229,10 +261,13 @@
       },
       A: () => "BPA anual: " + ((r.eps_annual || []).map((x) => x.y + ": " + pc(x.g)).join(" · ") || "sin dato") + " ¶ ROE: " + (r.roe != null ? r.roe + "%" : "sin dato"),
       N: () => r.status + (r.breakout_date ? " · rompió el " + fdate(r.breakout_date, true) + (r.breakout_vol ? " con " + L.format(",.2f")(r.breakout_vol) + "× su volumen medio" : "") : "") +
-        " · pivot " + f2(r.pivot) + " $ (" + sgn(r.dist_pivot) + ") · " + r.base + (r.vcp !== "Sin VCP" ? " · " + r.vcp : ""),
+        " · pivot " + f2(r.pivot) + " $ (" + sgn(r.dist_pivot) + ") · " + r.base + (r.vcp !== "Sin VCP" ? " · " + r.vcp : "") +
+        (r.pocket_pivot ? " ¶ Pocket pivot el " + fdate(r.pocket_pivot, true) + " (volumen " + L.format(",.2f")(r.pocket_ratio) + "× la mayor sesión bajista previa)" : ""),
       S: () => "Volumen alza/baja (50 sesiones): " + L.format(",.2f")(r.ud_ratio) + " · volumen mínimo en la base " + L.format(",.2f")(r.vol_dry) + "× la media" +
         (r.shares_chg != null ? " ¶ Acciones en circulación: " + (r.shares_chg > 0 ? "+" : "") + String(r.shares_chg).replace(".", ",") + "% en un año" + (r.shares_chg < 0 ? " (recompras)" : "") : ""),
-      L: () => "RS Rating " + r.rs_rating + (r.group_rank ? " · grupo «" + r.group + "» puesto " + r.group_rank + " de " + r.group_total : " · grupo sin clasificar"),
+      L: () => "RS Rating " + r.rs_rating + (r.group_rank ? " · grupo «" + r.group + "» puesto " + r.group_rank + " de " + r.group_total +
+        (r.group_rank_chg ? " (" + (r.group_rank_chg > 0 ? "▲" : "▼") + Math.abs(r.group_rank_chg) + " en 4 semanas)" : "") : " · grupo sin clasificar") +
+        (r.rs_line_lead ? " ¶ Línea RS en máximos antes que el precio ✓" : r.rs_line_high ? " ¶ Línea RS en máximos de 52 semanas" : " ¶ Línea RS sin máximos recientes"),
       I: () => (r.inst_increased == null ? "sin datos" :
         (r.inst_pct != null ? String(r.inst_pct).replace(".", ",") + "% del capital en instituciones · " : "") +
         (r.inst_holders ? r.inst_holders + " fondos con posición ¶ " : "") +
@@ -271,7 +306,10 @@
     li("Crecimiento:", (r.fq ? "trimestre " + r.fq.replace("T", " T") + " frente al mismo de un año antes: " : "") +
       "BPA " + (r.eps_q == null ? "sin dato" : r.eps_q === 999 ? "pasa de pérdidas a beneficios" : sgn(r.eps_q)) +
       " · ventas " + (r.sales_q == null ? "sin dato" : sgn(r.sales_q)) + (r.fund_note ? " (" + r.fund_note + ")" : ""));
-    li("Resultados:", r.next_earnings ? fdate(r.next_earnings, true) + (r.earnings_days != null && r.earnings_days >= 0 && r.earnings_days <= 21 ? " (¡menos de 3 semanas!)" : "") : "sin fecha");
+    li("Señales:", (r.rs_line_lead ? "línea RS en máximos antes que el precio" : r.rs_line_high ? "línea RS en máximos de 52 semanas" : "línea RS sin máximos recientes") +
+      (r.pocket_pivot ? " · pocket pivot el " + fdate(r.pocket_pivot, true) : " · sin pocket pivot en 5 sesiones"));
+    li("Resultados:", r.next_earnings ? fdate(r.next_earnings, true) + (r.earnings_est ? " (estimada: la empresa aún no la ha anunciado)" : "") +
+      (r.earnings_days != null && r.earnings_days >= 0 && r.earnings_days <= 21 ? " (¡menos de 3 semanas!)" : "") : "sin fecha");
     li("Liquidez:", L.format(",.0f")(r.avg_dollar_vol) + " M$ negociados al día de media · en lista desde el " + fdate(r.first_seen, true));
     box.append(chart, info, csTable(r));
     requestAnimationFrame(() => {

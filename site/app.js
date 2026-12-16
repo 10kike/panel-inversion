@@ -183,7 +183,7 @@
     const cells = mk("div", "kp-cells");
     const tip = mk("div", "kp-tip");
     tip.hidden = true;
-    const label = { distribucion: "Día de distribución", pendiente: "Caída fuerte · volumen pendiente", normal: "Sesión normal" };
+    const label = { distribucion: "Día de distribución", pendiente: "Caída · volumen pendiente de confirmar", normal: "Sesión normal" };
     rows.forEach((s) => {
       const kind = s.kind === "distribucion" && s.expired ? "exp" : s.kind === "distribucion" ? "dd" : s.kind === "pendiente" ? "pend" : "";
       const c = mk("div", "kp-cell " + kind, kind === "dd" || kind === "exp" ? "D" : kind === "pend" ? "?" : "");
@@ -194,7 +194,7 @@
         tip.replaceChildren();
         const t1 = mk("div", null);
         t1.append(mk("b", null, fdate(s.date, true)), " · ", mk("span", s.chg < 0 ? "kp-neg" : "kp-pos", sgn(s.chg, 2)));
-        const t2 = mk("div", "kp-tipm", s.vol_chg == null ? "Volumen aún no publicado" : "Volumen " + sgn(s.vol_chg) + " vs. sesión anterior");
+        const t2 = mk("div", "kp-tipm", s.vol_chg == null ? "Volumen aún no publicado" : "Volumen " + sgn(s.vol_chg) + " vs. sesión anterior" + (s.vol_suspect ? " (dato dudoso: menos de la mitad de su media; se confirma en la próxima actualización)" : ""));
         const t3 = mk("div", null, kind === "exp" ? "Distribución caducada (rebote ≥5%)" : label[s.kind]);
         tip.append(t1, t2, t3);
         tip.hidden = false;
