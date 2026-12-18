@@ -870,13 +870,20 @@ def main():
     U.write("scanner", rows, src)
     U.write("scanner_summary", summary, src)
     U.write("scanner_prices", prices, src)
+    U.write("scanner_ibd", ibd_check(uni, perf, rs, px, rows, as_of),
+            "Candidatos de config/candidates.json comparados con el escáner")
     U.write("scanner_groups", [dict(rank=r, industry=ind, rs_median=round(med), members=n, rank_4w=gprev.get(ind),
                                     chg_4w=(gprev[ind] - r) if ind in gprev else None) for ind, (r, med, n) in grank.items()],
             "Industrias de nasdaq.com; RS Rating mediano de sus acciones líquidas")
     U.log(f"Escáner listo en {summary[0]['minutes']} min.")
 
 
-def _tt_only(df, rs_rating, as_of):
+TT_LABELS = ["precio sobre MM150 y MM200", "MM150 sobre MM200", "MM200 subiendo", "MM50 sobre MM150 y MM200",
+             "precio sobre MM50", "30% o más sobre el mínimo de 52 semanas", "a menos del 25% del máximo de 52 semanas",
+             "RS Rating 70 o más"]
+
+
+def _tt_parts(df, rs_rating, as_of):
     df = df[df.index <= as_of]
     c = df["close"]
     close = c.iloc[-1]
@@ -884,8 +891,43 @@ def _tt_only(df, rs_rating, as_of):
     ma200_prev = c.iloc[-222:-22].mean()
     last252 = df.iloc[-252:]
     hi52, lo52 = last252["high"].max(), last252["low"].min()
-    return bool(close > ma150 and close > ma200 and ma150 > ma200 and ma200 > ma200_prev and ma50 > ma150 and ma50 > ma200
-                and close > ma50 and close >= lo52 * 1.30 and close >= hi52 * 0.75 and rs_rating >= 70)
+    return [bool(close > ma150 and close > ma200), bool(ma150 > ma200), bool(ma200 > ma200_prev),
+            bool(ma50 > ma150 and ma50 > ma200), bool(close > ma50), bool(close >= lo52 * 1.30),
+            bool(close >= hi52 * 0.75), bool(rs_rating >= 70)]
+
+
+def _tt_only(df, rs_rating, as_of):
+    return all(_tt_parts(df, rs_rating, as_of))
+
+
+def ibd_check(uni, perf, rs, px, rows, as_of):
+    """Para cada candidato del apartado 5 (lista inspirada en el IBD 50): ¿sale también en el escáner? Y si no, por qué."""
+    cands = (U.load_json(os.path.join(U.CFG, "candidates.json"), {}) or {}).get("candidates", [])
+    final = {r["ticker"]: r for r in rows}
+    out = []
+    for c in cands:
+        tk = c["ticker"]
+        d = dict(ticker=tk, company=c.get("company", ""), in_scanner=tk in final, rs_rating=None, tt_pass=None,
+                 tt_fail=[], reason="", scan_rank=None, cs_score=None, status=None)
+        if tk in final:
+            r = final[tk]
+            d.update(rs_rating=r["rs_rating"], tt_pass=8, scan_rank=r["rank"], cs_score=r.get("cs_score"), status=r["status"],
+                     reason="sale en el escáner")
+        elif tk not in uni["tickers"]:
+            d["reason"] = "fuera del universo líquido (precio < 10 $ o menos de 5 M$ negociados al día)"
+        elif tk not in perf:
+            d["reason"] = "sin un año de cotización o sin dato del último cierre"
+        else:
+            parts = _tt_parts(px[tk], rs[tk], as_of)
+            d.update(rs_rating=int(rs[tk]), tt_pass=sum(parts), tt_fail=[TT_LABELS[i] for i, ok in enumerate(parts) if not ok])
+            if d["tt_fail"]:
+                d["reason"] = f"no cumple el Trend Template ({sum(parts)} de 8)"
+            elif rs[tk] < MIN_RS:
+                d["reason"] = f"RS Rating {int(rs[tk])}, por debajo de {MIN_RS}"
+            else:
+                d["reason"] = "capitalización por debajo de 500 M$"
+        out.append(d)
+    return out
 
 
 if __name__ == "__main__":
