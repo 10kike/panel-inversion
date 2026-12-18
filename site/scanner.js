@@ -248,6 +248,16 @@
     if (!big) box.append(mk("span", "kp-csn", (r.cs_score != null ? String(r.cs_score).replace(".", ",") : "—") + "/6"));
     return box;
   }
+  window.KPS = {
+    csBadges, sigChips,
+    open(tk) {
+      st.filter = "todas"; st.all = true; st.open = tk;
+      dash.draw("scanfilters"); dash.draw("scantable");
+      const row = [...document.querySelectorAll(".kp-scan .kp-srow")].find((r) => r.textContent.includes(tk));
+      const target = row || document.getElementById("escaner");
+      if (target && target.scrollIntoView) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    },
+  };
   const pc = (g) => (g == null ? "pérdidas" : g === 999 ? "a beneficios" : (g > 0 ? "+" : "") + g + "%");
   function csTable(r) {
     const t = mk("table", "kp-table kp-cstab");

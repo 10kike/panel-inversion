@@ -138,8 +138,15 @@
     <div class="kp-cands" data-draw="cands" data-source="candidates precios precios_sem"></div>
   </section>
 
+  <section id="coincidencias" class="kp-section">
+    <h2 class="kp-h2">6 · Coincidencias: escáner (4) y candidatos IBD (5)</h2>
+    <p class="kp-intro">¿Llegan a conclusiones parecidas nuestro análisis de todo el mercado y la lista inspirada en el IBD 50? Aquí se cruzan las dos: las acciones que salen en ambas tienen doble confirmación; para las que solo están en el apartado 5 se explica por qué el escáner las descarta, y al final van las más completas del escáner que la lista aún no recoge. Pulsa una fila para abrir su ficha en el escáner.</p>
+    <div class="kp-kpis" data-draw="cmpkpis"></div>
+    <div data-draw="cmptables"></div>
+  </section>
+
   <section id="diario" class="kp-section">
-    <h2 class="kp-h2">6 · Diario de operaciones</h2>
+    <h2 class="kp-h2">7 · Diario de operaciones</h2>
     <p class="kp-intro">Apunta cada operación para medir tu sistema: % de aciertos, ganancia media frente a pérdida media en múltiplos de R y esperanza por operación. Se guarda solo en tu navegador: nadie más lo ve y no se sube a ningún sitio. <button type="button" class="kp-btn" id="kp-jexport">Descargar CSV</button></p>
     <div class="kp-kpis" data-draw="jstats" data-source="diario_stats"></div>
     <form class="kp-jform" id="kp-jform">
@@ -198,6 +205,7 @@
 <script src="cands.js"></script>
 <script src="sectores.js"></script>
 <script src="scanner.js"></script>
+<script src="comparativa.js"></script>
 <script src="diario.js"></script>
 <script src="main.js"></script>
 </body>
