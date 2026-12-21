@@ -21,12 +21,16 @@ import yfinance as yf
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import update as U  # noqa: E402
 import telegram as T  # noqa: E402
+import premarket as PM  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.path.join(ROOT, "checks", "intradia.json")
 NY = ZoneInfo("America/New_York")
 MIN_CS = 4
 MAX_SCAN = 40
+# festivos de la bolsa de EE. UU. (NYSE): ese día no hay lista ni alertas
+FESTIVOS = {"2026-12-25", "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18",
+            "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24"}
 esc = T.esc
 
 
@@ -49,7 +53,13 @@ def day_fraction(minutes):
     return min(1.0, 0.80 + 0.20 * (minutes - 360) / 30)
 
 
-def watchlist():
+def save_state(today, sent, lista):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE, "w") as f:
+        json.dump(dict(date=today, sent=sorted(sent), lista=list(lista)), f, ensure_ascii=False, indent=0)
+
+
+def watchlist(today_list=()):
     rows = lambda n: U.load_json(os.path.join(U.OUT, n + ".json"), {"rows": []}).get("rows", [])
     w = {}
     for c in rows("candidates"):
@@ -57,6 +67,11 @@ def watchlist():
             w[c["ticker"]] = dict(kind="candidato", pivot=c["pivot"], avg_vol=c.get("avg_vol50"), name=c.get("company", ""))
     sc = [r for r in rows("scanner") if (r.get("cs_score") or 0) >= MIN_CS and r.get("base_weeks", 0) >= 3 and -5 <= r["dist_pivot"] < 0]
     sc.sort(key=lambda r: (-(r.get("cs_score") or 0), -r["rs_rating"]))
+    listed = set(today_list)
+    sc = [r for r in sc if r["ticker"] in listed] + [r for r in sc if r["ticker"] not in listed]
+    for r in rows("scanner"):
+        if r["ticker"] in listed and r["dist_pivot"] < 0 and r not in sc:
+            sc.insert(0, r)
     for r in sc[:MAX_SCAN]:
         if r["ticker"] not in w:
             w[r["ticker"]] = dict(kind=f"escáner, CAN SLIM {U.es(r['cs_score'], 1).replace(',0', '')}/6", pivot=r["pivot"],
@@ -70,13 +85,24 @@ def watchlist():
 def main():
     now = datetime.now(NY)
     force = os.environ.get("FORZAR") == "1"
-    if not force and (now.weekday() >= 5 or not dtime(9, 35) <= now.time() <= dtime(16, 5)):
-        print("Fuera de la sesión de EE. UU.:", now.strftime("%a %H:%M"), "(Nueva York)")
-        return
     today = now.strftime("%Y-%m-%d")
     st = U.load_json(STATE, {}) or {}
-    sent = set(st.get("sent", [])) if st.get("date") == today else set()
-    w, cart, lp = watchlist()
+    if st.get("date") != today:
+        st = {"date": today, "sent": [], "lista": []}
+    sent = set(st.get("sent", []))
+    if now.weekday() >= 5 or today in FESTIVOS:
+        print("Hoy no abre la bolsa de EE. UU.")
+        return
+    # antes de la apertura: la lista del día (una vez)
+    if (dtime(8, 0) <= now.time() < dtime(9, 35) or os.environ.get("LISTA") == "1") and "premarket" not in sent:
+        text, lista = PM.message(today)
+        if T.send(text) or not T.configured():
+            save_state(today, sent | {"premarket"}, lista)
+        return
+    if not force and not dtime(9, 35) <= now.time() <= dtime(16, 5):
+        print("Fuera de la sesión de EE. UU.:", now.strftime("%a %H:%M"), "(Nueva York)")
+        return
+    w, cart, lp = watchlist(st.get("lista", []))
     tickers = sorted(set(w) | {p["ticker"] for p in cart} | {a["ticker"] for a in lp})
     if not tickers:
         print("Nada que vigilar.")
@@ -139,9 +165,7 @@ def main():
 
     if msgs:
         T.send(f"⏱️ <b>Alertas de la sesión</b> · {now.strftime('%H:%M')} en Nueva York\n\n" + "\n\n".join(msgs))
-        os.makedirs(os.path.dirname(STATE), exist_ok=True)
-        with open(STATE, "w") as f:
-            json.dump(dict(date=today, sent=sorted(sent | new)), f, ensure_ascii=False, indent=0)
+        save_state(today, sent | new, st.get("lista", []))
     else:
         print(f"Sin alertas ({len(tickers)} acciones vigiladas).")
 
