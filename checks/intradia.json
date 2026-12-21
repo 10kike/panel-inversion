@@ -3,7 +3,8 @@
 "sent": [
 "bo:CDNA",
 "bo:KNSA",
-"bo:OSPN"
+"bo:OSPN",
+"bo:TPC"
 ],
 "lista": []
 }
