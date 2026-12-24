@@ -1,21 +1,18 @@
 {
-"date": "2026-12-23",
+"date": "2026-12-24",
 "sent": [
-"bo:CHEF",
-"bo:KNSA",
-"bo:SEPN",
 "premarket"
 ],
 "lista": [
-"ZETA",
-"OSPN",
+"PLTR",
 "TPC",
-"CDNA",
-"HAE",
-"CHEF",
+"OSPN",
 "CPAY",
-"SEPN",
-"DUOL",
-"LFST"
+"GKOS",
+"RELY",
+"CHA",
+"V",
+"SMC",
+"CMBT"
 ]
 }
