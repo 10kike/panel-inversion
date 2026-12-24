@@ -1,12 +1,12 @@
 {
-"as_of": "2026-12-23",
+"as_of": "2026-12-24",
 "market": {
 "spx": {
-"dist_days": 5,
+"dist_days": 3,
 "pending": 0,
 "ftd_date": "2026-12-18",
-"zone": "Bajo presión",
-"score": 50
+"zone": "Tendencia alcista",
+"score": 85
 },
 "ndx": {
 "dist_days": 0,
@@ -17,7 +17,6 @@
 }
 },
 "cands": {
-"TENB": "En zona de compra",
 "APPN": "Cerca de ruptura",
 "KNSA": "Cerca de ruptura",
 "FROG": "Cerca de ruptura",
@@ -25,55 +24,52 @@
 "EXEL": "Formando base",
 "MANH": "Formando base",
 "SN": "Extendida",
-"MGNI": "Extendida"
+"MGNI": "Extendida",
+"TENB": "Extendida"
 },
 "rs_lead": [
-"PAYS",
-"MGNI",
-"PLTR",
-"BB",
-"GDYN",
-"PUBM",
 "OSPN",
-"CLMB",
+"PLTR",
+"GDYN",
+"BB",
+"PAYS",
 "RELY",
-"CPAY",
-"TPC"
+"CMBT",
+"SONO"
 ],
 "sent": [
 "bo:GKOS:2026-12-23",
-"bo:PAYS:2026-12-21",
+"bo:V:2026-12-24",
 "pp:AER:2026-12-18",
 "pp:AII:2026-12-18",
 "pp:AMPH:2026-12-22",
-"pp:APPN:2026-12-17",
 "pp:BB:2026-12-18",
 "pp:BOX:2026-12-18",
-"pp:CHA:2026-12-17",
 "pp:COKE:2026-12-18",
-"pp:CPAY:2026-12-17",
-"pp:DUOL:2026-12-17",
-"pp:EXLS:2026-12-18",
 "pp:EXPD:2026-12-18",
 "pp:GCT:2026-12-18",
 "pp:GDYN:2026-12-18",
+"pp:GWW:2026-12-23",
+"pp:IOT:2026-12-22",
 "pp:LPG:2026-12-22",
 "pp:LYV:2026-12-18",
-"pp:MGNI:2026-12-17",
+"pp:MRSH:2026-12-18",
 "pp:MTW:2026-12-23",
 "pp:NUE:2026-12-18",
 "pp:OSPN:2026-12-18",
 "pp:PAY:2026-12-18",
+"pp:PGNY:2026-12-18",
 "pp:PLMR:2026-12-18",
-"pp:PUBM:2026-12-18",
 "pp:QNST:2026-12-21",
 "pp:REGN:2026-12-18",
 "pp:SLDE:2026-12-18",
+"pp:SMC:2026-12-18",
+"pp:SONO:2026-12-18",
 "pp:TPC:2026-12-18",
 "pp:TRMD:2026-12-18",
 "pp:TRUP:2026-12-18",
+"pp:V:2026-12-18",
 "pp:VCEL:2026-12-18",
-"pp:WWW:2026-12-17",
 "pp:ZIM:2026-12-21"
 ]
 }
