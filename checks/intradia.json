@@ -1,20 +1,18 @@
 {
-"date": "2026-12-28",
+"date": "2026-12-29",
 "sent": [
-"bo:KNSA",
-"bo:SMC",
 "premarket"
 ],
 "lista": [
 "PLTR",
+"RELY",
+"APPN",
+"CHA",
+"DLTR",
 "CMBT",
 "SMC",
-"GKOS",
-"RELY",
-"V",
-"AER",
-"CPAY",
+"NUE",
 "ARDT",
-"CHA"
+"AER"
 ]
 }
