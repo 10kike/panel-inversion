@@ -1,22 +1,18 @@
 {
-"date": "2026-12-30",
+"date": "2026-12-31",
 "sent": [
-"bo:APPN",
-"bo:FROG",
-"bo:OKTA",
-"bo:PLTR",
 "premarket"
 ],
 "lista": [
-"OKTA",
+"QLYS",
+"APPN",
 "PLTR",
 "CMBT",
-"APPN",
 "ARDT",
-"NUE",
-"DLTR",
-"NSIT",
+"ONC",
+"CHA",
+"ARGX",
 "IOT",
-"SHOP"
+"NUE"
 ]
 }
